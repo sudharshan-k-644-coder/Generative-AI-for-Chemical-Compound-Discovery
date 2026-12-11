@@ -1,0 +1,6 @@
+{
+  "name": "HelixForge Discovery",
+  "description": "Multi-objective generative molecular discovery workbench optimizing target binding, synthetic accessibility, ADMET safety, and patent novelty with docking, retrosynthesis, and Deep Research.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

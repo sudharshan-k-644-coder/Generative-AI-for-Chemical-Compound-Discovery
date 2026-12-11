@@ -1,0 +1,20 @@
+# Core Cheminformatics & Deep Learning (Optional in pure-Python AI Studio container;
+# full RDKit + PyTorch + AutoDock Vina + AiZynthFinder recommended for HPC/Colab)
+rdkit>=2023.9.1
+torch>=2.2.0
+numpy>=1.26.0
+pandas>=2.1.0
+scipy>=1.11.0
+scikit-learn>=1.4.0
+
+# Docking & Structure Preparation (Optional external binaries/wrappers)
+vina>=1.2.5
+meeko>=0.5.0
+
+# Retrosynthesis Planning (Optional template/MCTS engine)
+aizynthfinder>=4.0.0
+
+# Standalone UI / API (Optional if running outside Node/Express AI Studio host)
+streamlit>=1.32.0
+fastapi>=0.110.0
+uvicorn>=0.28.0
