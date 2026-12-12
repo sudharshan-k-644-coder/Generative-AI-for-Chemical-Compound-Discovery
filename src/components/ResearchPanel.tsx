@@ -206,9 +206,17 @@ export const ResearchPanel: React.FC<ResearchPanelProps> = ({
         });
         if (runToken !== activeRunTokenRef.current) return;
 
-        const data = (await res.json()) as ResearchPollResponse & { error?: string };
-        if (!res.ok) {
-          const msg = data.error || 'Failed to retrieve research progress.';
+        const rawText = await res.text();
+        let data: (ResearchPollResponse & { error?: string }) | null = null;
+        try {
+          data = JSON.parse(rawText) as ResearchPollResponse & { error?: string };
+        } catch {
+          data = null;
+        }
+        if (!res.ok || !data) {
+          const msg =
+            data?.error ||
+            `Research status check failed (HTTP ${res.status}). Check your GEMINI_API_KEY configuration and redeploy.`;
           setErrorMsg(msg);
           setIsRunning(false);
           setStatus('failed');
@@ -315,7 +323,8 @@ export const ResearchPanel: React.FC<ResearchPanelProps> = ({
         });
         if (runToken !== activeRunTokenRef.current) return;
 
-        const data = (await res.json()) as {
+        const rawText = await res.text();
+        let data: {
           mode?: SearchMode;
           id?: string;
           interactionId?: string;
@@ -326,12 +335,17 @@ export const ResearchPanel: React.FC<ResearchPanelProps> = ({
           images?: ResearchImageItem[];
           error?: string;
           hint?: string;
-        };
+        } | null = null;
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          data = null;
+        }
 
-        if (!res.ok) {
+        if (!res.ok || !data) {
           const msg =
-            [data.error, data.hint].filter(Boolean).join(' ') ||
-            'Could not complete research query.';
+            [data?.error, data?.hint].filter(Boolean).join(' ') ||
+            `Deep Research API returned HTTP ${res.status}. Ensure GEMINI_API_KEY is added to Environment Variables and the API routes are deployed.`;
           setErrorMsg(msg);
           setIsRunning(false);
           setStatus('failed');
@@ -630,7 +644,7 @@ export const ResearchPanel: React.FC<ResearchPanelProps> = ({
                 type="button"
                 onClick={() => runSearch()}
                 disabled={isRunning || !query.trim()}
-                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                className="hf-btn-blue inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {isRunning ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
                 {isRunning ? 'Searching...' : 'Run Search'}

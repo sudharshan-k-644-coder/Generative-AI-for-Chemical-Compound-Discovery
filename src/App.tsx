@@ -41,6 +41,7 @@ import { OriginModal } from './components/OriginModal';
 import { PillNav, PillNavItem } from './components/PillNav';
 import { Galaxy } from './components/Galaxy';
 import { exportDiscoveryPdf } from './utils/pdfExporter';
+import { TARGET_SUMMARIES, runDiscoveryPipeline } from './engine/discoveryEngine';
 
 type NavTab = 'discovery' | 'validation' | 'evaluation' | 'research' | 'recent';
 type ThemeMode = 'light' | 'dark' | 'reading';
@@ -57,7 +58,7 @@ CHEMBL3353410,Cn1cc(-c2nc(Nc3ccc(N4CCN(C)CC4)cc3OC)ncc2)c2ccccc21,8.40,IC50`;
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('discovery');
-  const [targets, setTargets] = useState<TargetSummary[]>([]);
+  const [targets, setTargets] = useState<TargetSummary[]>(TARGET_SUMMARIES);
   const [selectedTargetId, setSelectedTargetId] = useState<string>('EGFR');
 
   // Custom ChEMBL CSV upload
@@ -190,9 +191,17 @@ export default function App() {
 
   useEffect(() => {
     fetch('/api/targets')
-      .then((r) => r.json())
+      .then(async (r) => {
+        if (!r.ok) return null;
+        const text = await r.text();
+        try {
+          return JSON.parse(text) as { targets?: TargetSummary[] };
+        } catch {
+          return null;
+        }
+      })
       .then((data) => {
-        if (Array.isArray(data.targets)) {
+        if (data && Array.isArray(data.targets) && data.targets.length > 0) {
           setTargets(data.targets);
         }
       })
@@ -244,53 +253,88 @@ export default function App() {
       ? customTargetName
       : undefined;
 
-    try {
-      const res = await fetch('/api/discover', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          target_id: targetOverride || selectedTargetId,
-          custom_csv: payloadCustomCsv,
-          custom_target_name: payloadTargetName,
-          weights: cfg.weights,
-          n_epochs: cfg.n_epochs,
-          batch_size: cfg.batch_size,
-          temperature: cfg.temperature,
-          seed: cfg.seed,
-          top_k_validate: 8,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok || data.error) {
-        setRunError(data.error || 'Discovery pipeline returned an error.');
-      } else {
-        const typed = data as DiscoveryRunResponse;
-        setResult(typed);
-        if (typed.candidates?.length > 0) {
-          setSelectedCandidateId(typed.candidates[0].compound_id);
-        }
-        if (recordHistory || historyEntries.length === 0) {
-          const top = typed.candidates[0];
-          const entry: DiscoveryHistoryEntry = {
-            id: `disc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-            kind: 'discovery',
-            createdAt: new Date().toISOString(),
-            targetId: typed.target.target_id,
-            targetName: typed.target.name,
-            chemblId: typed.target.chembl_id,
-            pdbId: typed.target.pdb_id,
-            weights: { ...cfg.weights },
-            epochs: cfg.n_epochs,
-            batchSize: cfg.batch_size,
-            temperature: cfg.temperature,
-            topCompoundId: top?.compound_id || 'N/A',
-            topScore: top?.composite_score || 0,
-            candidateCount: typed.candidates.length,
-            result: typed,
-          };
-          upsertHistoryEntry(entry);
-        }
+    const applyDiscoverySuccess = (typed: DiscoveryRunResponse) => {
+      setResult(typed);
+      if (typed.candidates?.length > 0) {
+        setSelectedCandidateId(typed.candidates[0].compound_id);
       }
+      if (recordHistory || historyEntries.length === 0) {
+        const top = typed.candidates[0];
+        const entry: DiscoveryHistoryEntry = {
+          id: `disc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          kind: 'discovery',
+          createdAt: new Date().toISOString(),
+          targetId: typed.target.target_id,
+          targetName: typed.target.name,
+          chemblId: typed.target.chembl_id,
+          pdbId: typed.target.pdb_id,
+          weights: { ...cfg.weights },
+          epochs: cfg.n_epochs,
+          batchSize: cfg.batch_size,
+          temperature: cfg.temperature,
+          topCompoundId: top?.compound_id || 'N/A',
+          topScore: top?.composite_score || 0,
+          candidateCount: typed.candidates.length,
+          result: typed,
+        };
+        upsertHistoryEntry(entry);
+      }
+    };
+
+    try {
+      const requestPayload = {
+        target_id: targetOverride || selectedTargetId,
+        custom_csv: payloadCustomCsv,
+        custom_target_name: payloadTargetName,
+        weights: cfg.weights,
+        n_epochs: cfg.n_epochs,
+        batch_size: cfg.batch_size,
+        temperature: cfg.temperature,
+        seed: cfg.seed,
+        top_k_validate: 8,
+      };
+
+      let typed: DiscoveryRunResponse | null = null;
+      let serverError: string | null = null;
+
+      try {
+        const res = await fetch('/api/discover', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(requestPayload),
+        });
+        const rawText = await res.text();
+        let data: (DiscoveryRunResponse & { error?: string }) | null = null;
+        try {
+          data = JSON.parse(rawText) as DiscoveryRunResponse & { error?: string };
+        } catch {
+          data = null;
+        }
+
+        if (res.ok && data && !data.error) {
+          typed = data;
+        } else if (data?.error && res.status === 400) {
+          serverError = data.error;
+        }
+      } catch {
+        // Network error reaching /api/discover; fall through to local pure-TS cheminformatics engine
+      }
+
+      if (serverError) {
+        setRunError(serverError);
+        return;
+      }
+
+      if (!typed) {
+        const fallbackOut = runDiscoveryPipeline(requestPayload);
+        if ('error' in fallbackOut) {
+          setRunError(fallbackOut.error);
+          return;
+        }
+        typed = fallbackOut;
+      }
+
+      applyDiscoverySuccess(typed);
     } catch (err) {
       setRunError(err instanceof Error ? err.message : 'Failed to execute discovery pipeline.');
     } finally {
@@ -553,7 +597,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={(e) => openCsvModalFromButton(e.currentTarget)}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shadow-xs whitespace-nowrap shrink-0"
+                  className="hf-btn-emerald inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold rounded-lg shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Upload className="w-4 h-4" />
                   <span>{useCustomCsv ? 'Update ChEMBL CSV File' : 'Upload ChEMBL CSV File'}</span>
@@ -563,7 +607,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setUseCustomCsv(false)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium hf-text-secondary hf-surface-3 hover:opacity-85 rounded-lg whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium hf-text hf-surface-3 border hf-border hover:opacity-85 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <span>Use Curated Target</span>
                   </button>
@@ -832,10 +876,72 @@ export default function App() {
                   <div className="hf-card border hf-border rounded-xl p-12 text-center space-y-3 shadow-xs">
                     <Loader2 className="w-6 h-6 animate-spin text-blue-600 dark:text-cyan-400 mx-auto" />
                     <p className="text-sm hf-text-secondary">
-                      Executing SMILES-VAE generation, multi-objective RL optimization, docking, and retrosynthesis in Python...
+                      Executing SMILES-VAE generation, multi-objective RL optimization, docking, and retrosynthesis...
                     </p>
                   </div>
                 )}
+
+                {!result && !isRunning && (() => {
+                  const activeTarget = targets.find((t) => t.target_id === selectedTargetId) || targets[0];
+                  return (
+                    <div className="hf-card border hf-border rounded-xl p-6 sm:p-8 shadow-xs space-y-6">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b hf-border-subtle pb-4">
+                        <div className="space-y-1">
+                          <div className="text-xs font-mono text-blue-700 dark:text-cyan-400 reading:text-amber-800">
+                            {activeTarget
+                              ? `${activeTarget.target_id} · ${activeTarget.chembl_id} · PDB ${activeTarget.pdb_id}`
+                              : 'Ready for Discovery Run'}
+                          </div>
+                          <h2 className="text-lg sm:text-xl font-display font-bold hf-text">
+                            {useCustomCsv ? customTargetName : activeTarget?.name || 'EGFR Kinase Discovery'}
+                          </h2>
+                          <p className="text-xs sm:text-sm hf-text-secondary">
+                            Click <strong>Run Discovery</strong> on the left or below to generate novel compounds, rank them across all 4 objectives, and run docking + retrosynthesis validation.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSeed((s) => s + 1);
+                            executeDiscovery();
+                          }}
+                          className="hf-btn-blue inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <Radar className="w-4 h-4" />
+                          <span>Run Discovery Now</span>
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                        <div className="p-3.5 hf-surface-2 border hf-border rounded-xl space-y-1">
+                          <div className="font-semibold hf-text">1. Target Binding</div>
+                          <div className="hf-text-muted">QSAR + Tanimoto affinity (pIC50 &amp; Kd)</div>
+                        </div>
+                        <div className="p-3.5 hf-surface-2 border hf-border rounded-xl space-y-1">
+                          <div className="font-semibold hf-text">2. Synthetic Ease</div>
+                          <div className="hf-text-muted">SA score (1–10) &amp; multi-step routes</div>
+                        </div>
+                        <div className="p-3.5 hf-surface-2 border hf-border rounded-xl space-y-1">
+                          <div className="font-semibold hf-text">3. ADMET Safety</div>
+                          <div className="hf-text-muted">Lipinski Ro5, QED, hERG &amp; DILI screen</div>
+                        </div>
+                        <div className="p-3.5 hf-surface-2 border hf-border rounded-xl space-y-1">
+                          <div className="font-semibold hf-text">4. Patent Novelty</div>
+                          <div className="hf-text-muted">Freedom-to-operate vs. approved drugs</div>
+                        </div>
+                      </div>
+
+                      {activeTarget && (
+                        <div className="p-3.5 hf-surface-2 border hf-border rounded-xl text-xs space-y-1">
+                          <div className="font-semibold hf-text">Active-Site Pocket Residues</div>
+                          <div className="hf-text-secondary font-mono">
+                            {activeTarget.pocket_residues.join(' · ')}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {result && (
                   <>
@@ -962,7 +1068,7 @@ export default function App() {
                                   : 'Novel Scaffold',
                             })
                           }
-                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white rounded-lg whitespace-nowrap shrink-0"
+                          className="hf-btn-blue inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           <FileText className="w-3.5 h-3.5" />
                           Download PDF
@@ -1482,7 +1588,7 @@ export default function App() {
                     customTargetName: targetLabel,
                   });
                 }}
-                className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-lg"
+                className="hf-btn-emerald px-4 py-2 text-xs font-semibold disabled:opacity-50 rounded-lg cursor-pointer"
               >
                 Apply CSV &amp; Run Discovery
               </button>
