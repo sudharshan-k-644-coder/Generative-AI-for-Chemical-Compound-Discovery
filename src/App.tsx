@@ -3,6 +3,8 @@ import { MotionConfig } from 'motion/react';
 import {
   Activity,
   AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
   BookOpen,
   Check,
   Clock,
@@ -40,11 +42,17 @@ import { FluidSheet } from './components/FluidSheet';
 import { OriginModal } from './components/OriginModal';
 import { PillNav, PillNavItem } from './components/PillNav';
 import { Galaxy } from './components/Galaxy';
+import { LandingHero } from './components/LandingHero';
 import { exportDiscoveryPdf } from './utils/pdfExporter';
 import { TARGET_SUMMARIES, runDiscoveryPipeline } from './engine/discoveryEngine';
 
 type NavTab = 'discovery' | 'validation' | 'evaluation' | 'research' | 'recent';
 type ThemeMode = 'light' | 'dark' | 'reading';
+
+interface ViewHistoryState {
+  showLanding: boolean;
+  activeTab: NavTab;
+}
 
 const HISTORY_STORAGE_KEY = 'helixforge_research_history_v1';
 const THEME_STORAGE_KEY = 'helixforge_theme_mode';
@@ -57,7 +65,15 @@ CHEMBL939,COc1cc2ncnc(Nc3ccc(F)c(Cl)c3)c2cc1OCCCN1CCOCC1,7.48,IC50
 CHEMBL3353410,Cn1cc(-c2nc(Nc3ccc(N4CCN(C)CC4)cc3OC)ncc2)c2ccccc21,8.40,IC50`;
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<NavTab>('discovery');
+  const [navState, setNavState] = useState<{ history: ViewHistoryState[]; cursor: number }>({
+    history: [{ showLanding: true, activeTab: 'discovery' }],
+    cursor: 0,
+  });
+  const currentView = navState.history[navState.cursor] ?? { showLanding: true, activeTab: 'discovery' };
+  const showLanding = currentView.showLanding;
+  const activeTab = currentView.activeTab;
+  const canGoBack = navState.cursor > 0;
+  const canGoForward = navState.cursor < navState.history.length - 1;
   const [targets, setTargets] = useState<TargetSummary[]>(TARGET_SUMMARIES);
   const [selectedTargetId, setSelectedTargetId] = useState<string>('EGFR');
 
@@ -207,7 +223,7 @@ export default function App() {
       })
       .catch(() => {});
 
-    // Run initial discovery on EGFR automatically so workbench opens populated
+    // Pre-warm EGFR discovery silently so workbench is populated if opened directly
     executeDiscovery(
       'EGFR',
       {
@@ -220,6 +236,98 @@ export default function App() {
       false
     );
   }, []);
+
+  const navigateTo = (nextShowLanding: boolean, nextTab: NavTab) => {
+    setNavState((prev) => {
+      const curr = prev.history[prev.cursor];
+      if (curr && curr.showLanding === nextShowLanding && curr.activeTab === nextTab) {
+        return prev;
+      }
+      const nextView: ViewHistoryState = { showLanding: nextShowLanding, activeTab: nextTab };
+      const sliced = prev.history.slice(0, prev.cursor + 1);
+      const nextHistory = [...sliced, nextView].slice(-40);
+      const nextCursor = nextHistory.length - 1;
+      try {
+        window.history.pushState({ view: nextView, cursor: nextCursor }, '');
+      } catch {
+        // Ignore history pushState restrictions in embedded frames
+      }
+      return { history: nextHistory, cursor: nextCursor };
+    });
+  };
+
+  const goBack = () => {
+    setNavState((prev) => {
+      if (prev.cursor <= 0) return prev;
+      const nextCursor = prev.cursor - 1;
+      try {
+        window.history.replaceState({ view: prev.history[nextCursor], cursor: nextCursor }, '');
+      } catch {
+        // Ignore history restrictions
+      }
+      return { ...prev, cursor: nextCursor };
+    });
+  };
+
+  const goForward = () => {
+    setNavState((prev) => {
+      if (prev.cursor >= prev.history.length - 1) return prev;
+      const nextCursor = prev.cursor + 1;
+      try {
+        window.history.replaceState({ view: prev.history[nextCursor], cursor: nextCursor }, '');
+      } catch {
+        // Ignore history restrictions
+      }
+      return { ...prev, cursor: nextCursor };
+    });
+  };
+
+  useEffect(() => {
+    try {
+      window.history.replaceState(
+        { view: { showLanding: true, activeTab: 'discovery' }, cursor: 0 },
+        ''
+      );
+    } catch {
+      // Ignore history restrictions
+    }
+    const onPopState = (e: PopStateEvent) => {
+      const state = e.state as { view?: ViewHistoryState; cursor?: number } | null;
+      if (state && typeof state.cursor === 'number') {
+        setNavState((prev) => {
+          const clamped = Math.max(0, Math.min(prev.history.length - 1, state.cursor!));
+          return { ...prev, cursor: clamped };
+        });
+      }
+    };
+    const onKeyNav = (e: KeyboardEvent) => {
+      if (e.altKey && e.key === 'ArrowLeft') {
+        e.preventDefault();
+        goBack();
+      } else if (e.altKey && e.key === 'ArrowRight') {
+        e.preventDefault();
+        goForward();
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    window.addEventListener('keydown', onKeyNav);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('keydown', onKeyNav);
+    };
+  }, []);
+
+  const handleRunDiscoveryFromLanding = () => {
+    navigateTo(false, 'discovery');
+    void executeDiscovery(selectedTargetId, undefined, true);
+  };
+
+  const handleNavigateFromLanding = (tab: NavTab) => {
+    navigateTo(false, tab);
+    if (!result && !isRunning) {
+      void executeDiscovery(selectedTargetId, undefined, false);
+    }
+  };
 
   const executeDiscovery = async (
     targetOverride?: string,
@@ -461,6 +569,19 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
+      {showLanding ? (
+        <LandingHero
+          onRunDiscovery={handleRunDiscoveryFromLanding}
+          onNavigateTab={handleNavigateFromLanding}
+          onOpenPrivacy={openPrivacyModalFromButton}
+          canGoBack={canGoBack}
+          canGoForward={canGoForward}
+          onGoBack={goBack}
+          onGoForward={goForward}
+          recentCount={historyEntries.length}
+          targetCount={targets.length}
+        />
+      ) : (
       <div className="min-h-screen flex flex-col hf-canvas relative">
         {themeMode === 'dark' && (
           <div className="fixed inset-0 pointer-events-none z-0" aria-hidden="true">
@@ -480,25 +601,54 @@ export default function App() {
 
         {/* Strict 3-Zone Top Bar Contract with Apple Translucent Chrome */}
         <header className="apple-chrome border-b hf-border sticky top-0 z-30">
-          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3 md:gap-4 lg:gap-8">
-            <a
-              href="#top"
-              onClick={(e) => {
-                e.preventDefault();
-                setActiveTab('discovery');
-              }}
-              title="Generative AI for Chemical Compound Discovery"
-              className="text-xs sm:text-sm xl:text-base font-display font-bold tracking-[-0.02em] leading-tight text-blue-700 dark:text-cyan-400 reading:text-amber-900 max-w-[180px] sm:max-w-[270px] xl:max-w-none truncate shrink-0"
-            >
-              Generative AI for Chemical Compound Discovery
-            </a>
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-3 md:gap-4 lg:gap-6">
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0 shrink-0">
+              <div
+                className="inline-flex items-center rounded-lg border hf-border hf-surface-2 p-0.5 shrink-0"
+                role="group"
+                aria-label="Page navigation history"
+              >
+                <button
+                  type="button"
+                  onClick={goBack}
+                  disabled={!canGoBack}
+                  aria-label="Go backward"
+                  title="Back (Alt+Left)"
+                  className="p-1.5 rounded-md hf-text hover:hf-surface-3 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={goForward}
+                  disabled={!canGoForward}
+                  aria-label="Go forward"
+                  title="Forward (Alt+Right)"
+                  className="p-1.5 rounded-md hf-text hover:hf-surface-3 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                >
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+
+              <a
+                href="#top"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigateTo(true, activeTab);
+                }}
+                title="Return to ChemGen AI Home"
+                className="text-xs sm:text-sm xl:text-base font-display font-bold tracking-[-0.02em] leading-tight text-blue-700 dark:text-cyan-400 reading:text-amber-900 max-w-[140px] sm:max-w-[230px] xl:max-w-none truncate"
+              >
+                Generative AI for Chemical Compound Discovery
+              </a>
+            </div>
 
             <div className="hidden lg:flex flex-1 min-w-0 justify-center">
               <PillNav
                 items={navItems}
                 activeIndex={activeNavIndex}
                 onItemClick={(item) => {
-                  if (item.id) setActiveTab(item.id as NavTab);
+                  if (item.id) navigateTo(false, item.id as NavTab);
                 }}
                 theme={themeMode}
                 layout="joined"
@@ -543,7 +693,7 @@ export default function App() {
             items={navItems}
             activeIndex={activeNavIndex}
             onItemClick={(item) => {
-              if (item.id) setActiveTab(item.id as NavTab);
+              if (item.id) navigateTo(false, item.id as NavTab);
             }}
             theme={themeMode}
             layout="joined"
@@ -1393,7 +1543,7 @@ export default function App() {
               themeMode={themeMode}
               onInspectCandidate={(compoundId) => {
                 setSelectedCandidateId(compoundId);
-                setActiveTab('discovery');
+                navigateTo(false, 'discovery');
               }}
             />
           ) : (
@@ -1436,11 +1586,11 @@ export default function App() {
               setTemperature(entry.temperature);
               setResult(entry.result);
               setSelectedCandidateId(entry.result.candidates[0]?.compound_id || null);
-              setActiveTab('discovery');
+              navigateTo(false, 'discovery');
             }}
             onRestoreDeepResearch={(entry) => {
               setRestoredResearch(entry);
-              setActiveTab('research');
+              navigateTo(false, 'research');
             }}
             onDeleteEntry={(id) => {
               persistHistory(historyEntries.filter((e) => e.id !== id));
@@ -1596,70 +1746,6 @@ export default function App() {
         </div>
       </OriginModal>
 
-      {/* Origin-Anchored Modal for Privacy, Local Storage & AI Transparency */}
-      <OriginModal
-        open={privacyModalOpen}
-        anchorRect={privacyModalAnchor}
-        onClose={() => setPrivacyModalOpen(false)}
-        title="Privacy, Local Storage & AI Notice"
-        subtitle="Control browser storage preferences and review data handling"
-      >
-        <div className="space-y-4 text-xs hf-text-secondary leading-relaxed">
-          <div className="p-3 hf-surface-2 border hf-border rounded-lg space-y-1.5">
-            <div className="font-semibold hf-text">1. Local Discovery &amp; CSV Processing</div>
-            <p>
-              Molecule generation, scoring, docking, and retrosynthesis execute inside the local Python chemistry engine. Uploaded ChEMBL CSVs are processed per run and are not written to an external database.
-            </p>
-          </div>
-
-          <div className="p-3 hf-surface-2 border hf-border rounded-lg space-y-1.5">
-            <div className="font-semibold hf-text">2. AI Deep Research Disclosure</div>
-            <p>
-              When you initiate a query on the <strong>Deep Research</strong> tab, your research prompt is transmitted to Google Gemini Deep Research (<code className="font-mono">deep-research-preview-04-2026</code>) via the backend. Generated summaries are AI-synthesized and require verification against cited literature and patent records.
-            </p>
-          </div>
-
-          <div className="p-3 hf-surface-2 border hf-border rounded-lg space-y-3">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="font-semibold hf-text">Save Recent History &amp; Theme in Browser Storage</div>
-                <p className="text-[11px] hf-text-muted mt-0.5">
-                  Stores past runs and theme preference in this browser&apos;s localStorage without cookies or third-party trackers.
-                </p>
-              </div>
-              <input
-                id="local-storage-consent-toggle"
-                type="checkbox"
-                checked={consentLocalStorage}
-                onChange={(e) => setStorageConsentPreference(e.target.checked)}
-                aria-label="Save recent history and theme in browser localStorage"
-                className="mt-1 h-4 w-4 accent-blue-600 shrink-0"
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t hf-border-subtle">
-              <span className="text-[11px] font-mono hf-text-muted">
-                Saved entries in session: {historyEntries.length}
-              </span>
-              <button
-                type="button"
-                onClick={clearLocalStorage}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 rounded-lg hover:opacity-90"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Clear Local Storage Data</span>
-              </button>
-            </div>
-
-            {storageNotice && (
-              <div className="p-2 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded text-[11px] text-emerald-800 dark:text-emerald-200">
-                {storageNotice}
-              </div>
-            )}
-          </div>
-        </div>
-      </OriginModal>
-
       {/* Interruptible 1:1 Gesture-Driven Candidate Dossier Drawer */}
       <FluidSheet
         open={dossierOpen && selectedCandidate !== null}
@@ -1750,6 +1836,71 @@ export default function App() {
         )}
       </FluidSheet>
     </div>
+      )}
+
+      {/* Origin-Anchored Modal for Privacy, Local Storage & AI Transparency */}
+      <OriginModal
+        open={privacyModalOpen}
+        anchorRect={privacyModalAnchor}
+        onClose={() => setPrivacyModalOpen(false)}
+        title="Privacy, Local Storage & AI Notice"
+        subtitle="Control browser storage preferences and review data handling"
+      >
+        <div className="space-y-4 text-xs hf-text-secondary leading-relaxed">
+          <div className="p-3 hf-surface-2 border hf-border rounded-lg space-y-1.5">
+            <div className="font-semibold hf-text">1. Local Discovery &amp; CSV Processing</div>
+            <p>
+              Molecule generation, scoring, docking, and retrosynthesis execute inside the local cheminformatics engine. Uploaded ChEMBL CSVs are processed per run and are not written to an external database.
+            </p>
+          </div>
+
+          <div className="p-3 hf-surface-2 border hf-border rounded-lg space-y-1.5">
+            <div className="font-semibold hf-text">2. AI Deep Research Disclosure</div>
+            <p>
+              When you initiate a query on the <strong>Deep Research</strong> tab, your research prompt is transmitted to Google Gemini Deep Research (<code className="font-mono">deep-research-preview-04-2026</code>) via the backend. Generated summaries are AI-synthesized and require verification against cited literature and patent records.
+            </p>
+          </div>
+
+          <div className="p-3 hf-surface-2 border hf-border rounded-lg space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="font-semibold hf-text">Save Recent History &amp; Theme in Browser Storage</div>
+                <p className="text-[11px] hf-text-muted mt-0.5">
+                  Stores past runs and theme preference in this browser&apos;s localStorage without cookies or third-party trackers.
+                </p>
+              </div>
+              <input
+                id="local-storage-consent-toggle"
+                type="checkbox"
+                checked={consentLocalStorage}
+                onChange={(e) => setStorageConsentPreference(e.target.checked)}
+                aria-label="Save recent history and theme in browser localStorage"
+                className="mt-1 h-4 w-4 accent-blue-600 shrink-0"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t hf-border-subtle">
+              <span className="text-[11px] font-mono hf-text-muted">
+                Saved entries in session: {historyEntries.length}
+              </span>
+              <button
+                type="button"
+                onClick={clearLocalStorage}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 rounded-lg hover:opacity-90"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Clear Local Storage Data</span>
+              </button>
+            </div>
+
+            {storageNotice && (
+              <div className="p-2 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded text-[11px] text-emerald-800 dark:text-emerald-200">
+                {storageNotice}
+              </div>
+            )}
+          </div>
+        </div>
+      </OriginModal>
     </MotionConfig>
   );
 }

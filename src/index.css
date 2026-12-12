@@ -912,3 +912,109 @@ html.reading .run-discovery-btn {
   width: 100%;
   height: 100%;
 }
+
+/* ChemGen AI Landing Screen (Hex / rgba only for cross-browser compatibility) */
+.chemgen-hero-bg {
+  background:
+    radial-gradient(ellipse 68% 52% at 50% 82%, rgba(6, 182, 212, 0.20) 0%, rgba(16, 185, 129, 0.12) 38%, rgba(2, 6, 23, 0) 74%),
+    radial-gradient(ellipse 42% 38% at 84% 22%, rgba(0, 212, 255, 0.14) 0%, rgba(74, 222, 128, 0.08) 46%, rgba(2, 6, 23, 0) 75%),
+    radial-gradient(ellipse 38% 34% at 14% 72%, rgba(0, 212, 255, 0.12) 0%, rgba(2, 6, 23, 0) 72%),
+    linear-gradient(180deg, #02050e 0%, #040a18 52%, #02070f 100%);
+  color: #f8fafc;
+}
+
+.chemgen-headline-gradient {
+  color: #22d3ee;
+  background: linear-gradient(90deg, #00d4ff 0%, #22d3ee 46%, #4ade80 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.chemgen-accent-rule {
+  background: linear-gradient(90deg, #4ade80 0%, #22d3ee 52%, rgba(0, 212, 255, 0) 100%);
+  box-shadow: 0 0 12px rgba(34, 211, 238, 0.55);
+}
+
+.chemgen-cta-btn {
+  position: relative;
+  border: 2.5px solid transparent;
+  background:
+    linear-gradient(180deg, rgba(6, 20, 38, 0.92) 0%, rgba(4, 15, 28, 0.96) 100%) padding-box,
+    linear-gradient(90deg, #00d4ff 0%, #22d3ee 44%, #4ade80 100%) border-box;
+  box-shadow:
+    -10px 0 28px rgba(0, 212, 255, 0.42),
+    10px 0 28px rgba(74, 222, 128, 0.36),
+    0 0 42px rgba(34, 211, 238, 0.22),
+    inset 0 0 22px rgba(6, 182, 212, 0.16);
+  color: #ffffff;
+}
+
+.chemgen-cta-btn:hover:not(:disabled) {
+  background:
+    linear-gradient(180deg, rgba(9, 28, 52, 0.96) 0%, rgba(6, 22, 38, 0.98) 100%) padding-box,
+    linear-gradient(90deg, #38bdf8 0%, #22d3ee 44%, #86efac 100%) border-box;
+  box-shadow:
+    -14px 0 38px rgba(0, 212, 255, 0.62),
+    14px 0 38px rgba(74, 222, 128, 0.52),
+    0 0 56px rgba(34, 211, 238, 0.34),
+    inset 0 0 26px rgba(34, 211, 238, 0.24);
+  transform: translateY(-1px);
+}
+
+@keyframes chemgenFloatSlow {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -10px, 0);
+  }
+}
+
+@keyframes chemgenFloatReverse {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, 9px, 0);
+  }
+}
+
+@keyframes chemgenVaporRise {
+  0% {
+    transform: translate3d(0, 8px, 0) scale(0.96);
+    opacity: 0.45;
+  }
+  50% {
+    transform: translate3d(0, -8px, 0) scale(1.03);
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(0, 8px, 0) scale(0.96);
+    opacity: 0.45;
+  }
+}
+
+.chemgen-float-slow {
+  animation: chemgenFloatSlow 7s ease-in-out infinite;
+  will-change: transform;
+}
+
+.chemgen-float-reverse {
+  animation: chemgenFloatReverse 8.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+.chemgen-vapor-rise {
+  animation: chemgenVaporRise 5.5s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chemgen-float-slow,
+  .chemgen-float-reverse,
+  .chemgen-vapor-rise {
+    animation: none !important;
+  }
+}
+

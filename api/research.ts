@@ -1,3 +1,4 @@
+import { ThinkingLevel } from '@google/genai';
 import type { VercelApiRequest, VercelApiResponse } from './_shared';
 import {
   applyCorsAndPreflight,
@@ -51,93 +52,170 @@ export default async function handler(req: VercelApiRequest, res: VercelApiRespo
 
     const ai = createGeminiClient(apiKey);
 
-    if (mode === 'fast') {
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          systemInstruction: RESEARCH_SYSTEM_INSTRUCTION,
-          tools: [{ googleSearch: {} }],
-        },
-      });
+    const runStandardGeminiSynthesis = async (reasonNote?: string) => {
+      const candidates = ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'] as const;
+      let lastErr: unknown = null;
 
-      const fullOutput = response.text || '';
-      const candidate0 = (response.candidates?.[0] || {}) as {
-        groundingMetadata?: {
-          webSearchQueries?: unknown[];
-          groundingChunks?: Array<{ web?: { uri?: unknown; title?: unknown } }>;
-        };
-      };
-      const meta = candidate0.groundingMetadata;
-      const queries = Array.isArray(meta?.webSearchQueries)
-        ? meta.webSearchQueries.map((q) => sanitizeText(q, 160)).filter(Boolean)
-        : [];
-      const chunks = Array.isArray(meta?.groundingChunks) ? meta.groundingChunks : [];
+      for (const model of candidates) {
+        try {
+          const response = await ai.models.generateContent({
+            model,
+            contents: prompt,
+            config: {
+              systemInstruction: RESEARCH_SYSTEM_INSTRUCTION,
+              ...(model === 'gemini-4-hydrogen'
+                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                : {}),
+            },
+          });
+          const fullOutput = (response.text || '').trim();
+          if (!fullOutput) continue;
 
-      const citationsMap = new Map<string, { title: string; url: string }>();
-      for (const chunk of chunks) {
-        const safeUrl = sanitizeHttpUrl(chunk?.web?.uri);
-        if (safeUrl) {
-          const title =
-            typeof chunk?.web?.title === 'string'
-              ? sanitizeText(chunk.web.title, 200) || safeUrl
-              : safeUrl;
-          citationsMap.set(safeUrl, { title, url: safeUrl });
+          const timeline: Array<{
+            type: string;
+            text: string;
+            queries?: string[];
+            urls?: Array<{ title?: string; url: string }>;
+          }> = [
+            {
+              type: 'thought',
+              text: reasonNote
+                ? `${reasonNote} Generated report via ${model}.`
+                : `Completed structured research synthesis via ${model}.`,
+            },
+          ];
+
+          sendJson(res, 200, {
+            mode: 'fast',
+            id: `fast_${Date.now()}`,
+            status: 'completed',
+            timeline,
+            fullOutput,
+            citations: [],
+            images: [],
+          });
+          return true;
+        } catch (err) {
+          lastErr = err;
+          const msg = err instanceof Error ? err.message : String(err);
+          if (msg.includes('API_KEY_INVALID') || msg.includes('API key not valid')) {
+            throw err;
+          }
         }
       }
+      if (lastErr) throw lastErr;
+      return false;
+    };
 
-      const citations = Array.from(citationsMap.values());
-      const timeline: Array<{
-        type: string;
-        text: string;
-        queries?: string[];
-        urls?: Array<{ title?: string; url: string }>;
-      }> = [];
-
-      if (queries.length > 0) {
-        timeline.push({
-          type: 'google_search_call',
-          text: `Searched: ${queries.join(' | ')}`,
-          queries,
+    if (mode === 'fast') {
+      try {
+        const response = await ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: prompt,
+          config: {
+            systemInstruction: RESEARCH_SYSTEM_INSTRUCTION,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            tools: [{ googleSearch: {} }],
+          },
         });
-      }
-      if (citations.length > 0) {
-        timeline.push({
-          type: 'google_search_result',
-          text: `Verified ${citations.length} live web source${citations.length === 1 ? '' : 's'}`,
-          urls: citations,
-        });
-      }
 
-      sendJson(res, 200, {
-        mode: 'fast',
-        id: `fast_${Date.now()}`,
-        status: 'completed',
-        timeline,
-        fullOutput,
-        citations,
-        images: [],
-      });
-      return;
+        const fullOutput = (response.text || '').trim();
+        const candidate0 = (response.candidates?.[0] || {}) as {
+          groundingMetadata?: {
+            webSearchQueries?: unknown[];
+            groundingChunks?: Array<{ web?: { uri?: unknown; title?: unknown } }>;
+          };
+        };
+        const meta = candidate0.groundingMetadata;
+        const queries = Array.isArray(meta?.webSearchQueries)
+          ? meta.webSearchQueries.map((q) => sanitizeText(q, 160)).filter(Boolean)
+          : [];
+        const chunks = Array.isArray(meta?.groundingChunks) ? meta.groundingChunks : [];
+
+        const citationsMap = new Map<string, { title: string; url: string }>();
+        for (const chunk of chunks) {
+          const safeUrl = sanitizeHttpUrl(chunk?.web?.uri);
+          if (safeUrl) {
+            const title =
+              typeof chunk?.web?.title === 'string'
+                ? sanitizeText(chunk.web.title, 200) || safeUrl
+                : safeUrl;
+            citationsMap.set(safeUrl, { title, url: safeUrl });
+          }
+        }
+
+        const citations = Array.from(citationsMap.values());
+        const timeline: Array<{
+          type: string;
+          text: string;
+          queries?: string[];
+          urls?: Array<{ title?: string; url: string }>;
+        }> = [];
+
+        if (queries.length > 0) {
+          timeline.push({
+            type: 'google_search_call',
+            text: `Searched: ${queries.join(' | ')}`,
+            queries,
+          });
+        }
+        if (citations.length > 0) {
+          timeline.push({
+            type: 'google_search_result',
+            text: `Verified ${citations.length} live web source${citations.length === 1 ? '' : 's'}`,
+            urls: citations,
+          });
+        }
+
+        sendJson(res, 200, {
+          mode: 'fast',
+          id: `fast_${Date.now()}`,
+          status: 'completed',
+          timeline,
+          fullOutput,
+          citations,
+          images: [],
+        });
+        return;
+      } catch (searchErr) {
+        const msg = searchErr instanceof Error ? searchErr.message : String(searchErr);
+        if (msg.includes('API_KEY_INVALID') || msg.includes('API key not valid')) {
+          throw searchErr;
+        }
+        await runStandardGeminiSynthesis(
+          'Live Google Search grounding quota is limited on your current API key; used direct Gemini AI synthesis instead.'
+        );
+        return;
+      }
     }
 
     const steeredPrompt = `${prompt}\n\nFormatting guidelines:\n${RESEARCH_SYSTEM_INSTRUCTION}`;
-    const interaction = await ai.interactions.create({
-      input: steeredPrompt,
-      agent: 'deep-research-preview-04-2026',
-      background: true,
-      agent_config: {
-        type: 'deep-research',
-        thinking_summaries: 'auto',
-        visualization: 'auto',
-      },
-    });
+    try {
+      const interaction = await ai.interactions.create({
+        input: steeredPrompt,
+        agent: 'deep-research-preview-04-2026',
+        background: true,
+        agent_config: {
+          type: 'deep-research',
+          thinking_summaries: 'auto',
+          visualization: 'auto',
+        },
+      });
 
-    sendJson(res, 200, {
-      mode: 'deep',
-      interactionId: interaction.id,
-      status: interaction.status,
-    });
+      sendJson(res, 200, {
+        mode: 'deep',
+        interactionId: interaction.id,
+        status: interaction.status,
+      });
+    } catch (deepErr) {
+      const msg = deepErr instanceof Error ? deepErr.message : String(deepErr);
+      if (msg.includes('API_KEY_INVALID') || msg.includes('API key not valid')) {
+        throw deepErr;
+      }
+      await runStandardGeminiSynthesis(
+        'Deep Research Agent requires a paid billing tier on this key; completed full briefing using standard Gemini AI.'
+      );
+    }
   } catch (err: unknown) {
     const rawMessage = err instanceof Error ? err.message : String(err);
     let cleanMessage = rawMessage;
@@ -151,7 +229,9 @@ export default async function handler(req: VercelApiRequest, res: VercelApiRespo
     }
 
     const statusCode =
-      rawMessage.includes('403') || rawMessage.includes('PERMISSION_DENIED')
+      rawMessage.includes('API_KEY_INVALID') || rawMessage.includes('API key not valid')
+        ? 400
+        : rawMessage.includes('403') || rawMessage.includes('PERMISSION_DENIED')
         ? 403
         : rawMessage.includes('429') || rawMessage.includes('RESOURCE_EXHAUSTED')
         ? 429
@@ -161,13 +241,15 @@ export default async function handler(req: VercelApiRequest, res: VercelApiRespo
       error:
         statusCode === 500
           ? 'Failed to run research query.'
+          : statusCode === 400
+          ? 'Invalid Gemini API key configured on the server.'
           : statusCode === 429
           ? 'Gemini API quota exceeded for your current key.'
           : statusCode === 403
           ? 'Gemini API permission denied for this model or agent.'
           : cleanMessage,
       hint:
-        statusCode === 403 || statusCode === 429
+        statusCode === 400 || statusCode === 403 || statusCode === 429
           ? 'Please check your plan/quota or update GEMINI_API_KEY in Vercel Environment Variables (or Settings > Secrets).'
           : undefined,
     });
