@@ -443,35 +443,43 @@ app.post('/api/research', researchLimiter, async (req, res) => {
       let lastErr: unknown = null;
 
       for (const model of candidates) {
-        try {
-          const response = await ai.models.generateContent({
-            model,
-            contents: prompt,
-            config: {
-              systemInstruction: RESEARCH_SYSTEM_INSTRUCTION,
-              ...(model === 'gemini-4-hydrogen'
-                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-                : {}),
-            },
-          });
-          const fullOutput = (response.text ?? '').trim();
-          if (!fullOutput) continue;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const response = await ai.models.generateContent({
+              model,
+              contents: prompt,
+              config: {
+                systemInstruction: RESEARCH_SYSTEM_INSTRUCTION,
+                ...(model === 'gemini-4-hydrogen'
+                  ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                  : {}),
+              },
+            });
+            const fullOutput = (response.text ?? '').trim();
+            if (!fullOutput) break;
 
-          res.json({
-            mode: 'fast',
-            id: `fast_${Date.now()}`,
-            status: 'completed',
-            timeline: [],
-            fullOutput,
-            citations: [],
-            images: [],
-          });
-          return true;
-        } catch (err) {
-          lastErr = err;
-          const msg = err instanceof Error ? err.message : String(err);
-          if (msg.includes('API_KEY_INVALID') || msg.includes('API key not valid')) {
-            throw err;
+            res.json({
+              mode: 'fast',
+              id: `fast_${Date.now()}`,
+              status: 'completed',
+              timeline: [],
+              fullOutput,
+              citations: [],
+              images: [],
+            });
+            return true;
+          } catch (err) {
+            lastErr = err;
+            const msg = err instanceof Error ? err.message : String(err);
+            if (msg.includes('API_KEY_INVALID') || msg.includes('API key not valid')) {
+              throw err;
+            }
+            const isTransient = msg.includes('503') || msg.includes('UNAVAILABLE') || msg.includes('high demand');
+            if (isTransient && attempt === 0) {
+              await new Promise((resolve) => setTimeout(resolve, 1200));
+              continue;
+            }
+            break;
           }
         }
       }
@@ -494,14 +502,9 @@ app.post('/api/research', researchLimiter, async (req, res) => {
         const fullOutput = (response.text ?? '').trim();
         const groundingMeta = response.candidates?.[0]?.groundingMetadata as
           | {
-              webSearchQueries?: unknown[];
               groundingChunks?: Array<{ web?: { uri?: unknown; title?: unknown } }>;
             }
           | undefined;
-
-        const queries = Array.isArray(groundingMeta?.webSearchQueries)
-          ? groundingMeta!.webSearchQueries.map((q) => sanitizeText(String(q), 200)).filter(Boolean)
-          : [];
 
         const citationsMap = new Map<string, { title: string; url: string }>();
         const chunks = Array.isArray(groundingMeta?.groundingChunks) ? groundingMeta!.groundingChunks : [];
@@ -517,33 +520,12 @@ app.post('/api/research', researchLimiter, async (req, res) => {
         }
 
         const citations = Array.from(citationsMap.values());
-        const timeline: Array<{
-          type: string;
-          text: string;
-          queries?: string[];
-          urls?: Array<{ title?: string; url: string }>;
-        }> = [];
-
-        if (queries.length > 0) {
-          timeline.push({
-            type: 'google_search_call',
-            text: `Searched: ${queries.join(' | ')}`,
-            queries,
-          });
-        }
-        if (citations.length > 0) {
-          timeline.push({
-            type: 'google_search_result',
-            text: `Verified ${citations.length} live web source${citations.length === 1 ? '' : 's'}`,
-            urls: citations,
-          });
-        }
 
         res.json({
           mode: 'fast',
           id: `fast_${Date.now()}`,
           status: 'completed',
-          timeline,
+          timeline: [],
           fullOutput,
           citations,
           images: [],
@@ -603,10 +585,14 @@ app.post('/api/research', researchLimiter, async (req, res) => {
         ? 403
         : rawMessage.includes('429') || rawMessage.includes('RESOURCE_EXHAUSTED')
         ? 429
+        : rawMessage.includes('503') || rawMessage.includes('UNAVAILABLE')
+        ? 503
         : 500;
     res.status(statusCode).json({
       error:
-        statusCode === 500
+        statusCode === 503
+          ? 'Gemini AI is temporarily busy due to high demand. Please retry in a few seconds.'
+          : statusCode === 500
           ? 'Failed to run research query.'
           : statusCode === 400
           ? 'Invalid Gemini API key configured on the server.'
@@ -644,68 +630,24 @@ app.get('/api/research/:id', async (req, res) => {
       : [];
 
     let fullOutput = '';
-    const timeline: Array<{
-      type: string;
-      text: string;
-      queries?: string[];
-      urls?: Array<{ title?: string; url: string }>;
-    }> = [];
     const citationsMap = new Map<string, { title: string; url: string }>();
     const images: Array<{ mimeType: string; data: string }> = [];
 
     for (const step of steps) {
       const stepType = String(step.type || '');
 
-      if (stepType === 'thought') {
-        const summaryArr = Array.isArray(step.summary) ? step.summary : [];
-        const thoughtText = summaryArr
-          .map((c: Record<string, unknown>) => (typeof c.text === 'string' ? c.text : ''))
-          .join('');
-        if (thoughtText) {
-          timeline.push({ type: 'thought', text: thoughtText });
-        }
-      } else if (stepType === 'google_search_call') {
-        const args = (step.arguments || {}) as Record<string, unknown>;
-        const queries = Array.isArray(args.queries)
-          ? args.queries.map(String)
-          : typeof args.query === 'string'
-          ? [args.query]
-          : [];
-        timeline.push({
-          type: 'google_search_call',
-          text: queries.length ? `Searching: ${queries.join(' | ')}` : 'Executing web search',
-          queries,
-        });
-      } else if (stepType === 'google_search_result') {
+      if (stepType === 'google_search_result') {
         const resultItems = Array.isArray(step.result) ? step.result : [];
-        const urls: Array<{ title?: string; url: string }> = [];
         for (const item of resultItems) {
           if (item && typeof item === 'object') {
             const rec = item as Record<string, unknown>;
             const safeUrl = sanitizeHttpUrl(rec.url);
             const title = typeof rec.title === 'string' ? sanitizeText(rec.title, 200) : safeUrl || '';
             if (safeUrl) {
-              urls.push({ title, url: safeUrl });
               citationsMap.set(safeUrl, { title, url: safeUrl });
             }
           }
         }
-        if (urls.length > 0) {
-          timeline.push({
-            type: 'google_search_result',
-            text: `Retrieved ${urls.length} source${urls.length === 1 ? '' : 's'}`,
-            urls,
-          });
-        }
-      } else if (stepType === 'url_context_call') {
-        const args = (step.arguments || {}) as Record<string, unknown>;
-        const urlsRaw = Array.isArray(args.urls)
-          ? args.urls.map(sanitizeHttpUrl).filter((u): u is string => u !== null)
-          : [];
-        timeline.push({
-          type: 'url_context_call',
-          text: urlsRaw.length ? `Reading source: ${urlsRaw[0]}` : 'Inspecting reference page',
-        });
       } else if (stepType === 'model_output') {
         const contentArr = Array.isArray(step.content) ? step.content : [];
         for (const part of contentArr) {
@@ -735,7 +677,7 @@ app.get('/api/research/:id', async (req, res) => {
       mode: 'deep',
       status: interaction.status,
       error: (interaction as { error?: unknown }).error || null,
-      timeline,
+      timeline: [],
       fullOutput,
       citations: Array.from(citationsMap.values()),
       images,

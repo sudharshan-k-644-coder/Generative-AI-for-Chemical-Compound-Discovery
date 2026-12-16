@@ -38,65 +38,23 @@ export default async function handler(req: VercelApiRequest, res: VercelApiRespo
       : [];
 
     let fullOutput = '';
-    const timeline: Array<{
-      type: string;
-      text: string;
-      queries?: string[];
-      urls?: Array<{ title?: string; url: string }>;
-    }> = [];
     const citationsMap = new Map<string, { title: string; url: string }>();
     const images: Array<{ mimeType: string; data: string }> = [];
 
     for (const step of steps) {
       const stepType = String(step.type || '');
-      if (stepType === 'thought') {
-        const summaryArr = Array.isArray(step.summary) ? step.summary : [];
-        const thoughtText = summaryArr
-          .map((c: Record<string, unknown>) => (typeof c.text === 'string' ? c.text : ''))
-          .join('');
-        if (thoughtText) timeline.push({ type: 'thought', text: thoughtText });
-      } else if (stepType === 'google_search_call') {
-        const args = (step.arguments || {}) as Record<string, unknown>;
-        const queries = Array.isArray(args.queries)
-          ? args.queries.map(String)
-          : typeof args.query === 'string'
-          ? [args.query]
-          : [];
-        timeline.push({
-          type: 'google_search_call',
-          text: queries.length ? `Searching: ${queries.join(' | ')}` : 'Executing web search',
-          queries,
-        });
-      } else if (stepType === 'google_search_result') {
+      if (stepType === 'google_search_result') {
         const resultItems = Array.isArray(step.result) ? step.result : [];
-        const urls: Array<{ title?: string; url: string }> = [];
         for (const item of resultItems) {
           if (item && typeof item === 'object') {
             const rec = item as Record<string, unknown>;
             const safeUrl = sanitizeHttpUrl(rec.url);
             const title = typeof rec.title === 'string' ? sanitizeText(rec.title, 200) : safeUrl || '';
             if (safeUrl) {
-              urls.push({ title, url: safeUrl });
               citationsMap.set(safeUrl, { title, url: safeUrl });
             }
           }
         }
-        if (urls.length > 0) {
-          timeline.push({
-            type: 'google_search_result',
-            text: `Retrieved ${urls.length} source${urls.length === 1 ? '' : 's'}`,
-            urls,
-          });
-        }
-      } else if (stepType === 'url_context_call') {
-        const args = (step.arguments || {}) as Record<string, unknown>;
-        const urlsRaw = Array.isArray(args.urls)
-          ? args.urls.map(sanitizeHttpUrl).filter((u): u is string => u !== null)
-          : [];
-        timeline.push({
-          type: 'url_context_call',
-          text: urlsRaw.length ? `Reading source: ${urlsRaw[0]}` : 'Inspecting reference page',
-        });
       } else if (stepType === 'model_output') {
         const contentArr = Array.isArray(step.content) ? step.content : [];
         for (const part of contentArr) {
@@ -123,7 +81,7 @@ export default async function handler(req: VercelApiRequest, res: VercelApiRespo
       mode: 'deep',
       status: interaction.status,
       error: (interaction as { error?: unknown }).error || null,
-      timeline,
+      timeline: [],
       fullOutput,
       citations: Array.from(citationsMap.values()),
       images,

@@ -5,14 +5,19 @@ import {
   Clock,
   Compass,
   Play,
+  RotateCcw,
   Search,
   Shield,
   User,
+  X,
 } from 'lucide-react';
 import { Galaxy } from './Galaxy';
 
 interface LandingHeroProps {
   onRunDiscovery: () => void;
+  onStartNewDiscovery: () => void;
+  onContinueDiscovery: () => void;
+  shouldConfirmExistingSession: boolean;
   onNavigateTab: (tab: 'discovery' | 'validation' | 'evaluation' | 'research' | 'recent') => void;
   onOpenPrivacy: (anchorEl: HTMLElement) => void;
   canGoBack: boolean;
@@ -25,6 +30,9 @@ interface LandingHeroProps {
 
 export const LandingHero: React.FC<LandingHeroProps> = ({
   onRunDiscovery,
+  onStartNewDiscovery,
+  onContinueDiscovery,
+  shouldConfirmExistingSession,
   onNavigateTab,
   onOpenPrivacy,
   canGoBack,
@@ -35,13 +43,15 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
   targetCount,
 }) => {
   const [profileOpen, setProfileOpen] = useState(false);
+  const [sessionPromptOpen, setSessionPromptOpen] = useState(false);
   const profileContainerRef = useRef<HTMLDivElement | null>(null);
   const profileBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
-    if (!profileOpen) return;
+    if (!profileOpen && !sessionPromptOpen) return;
     const onPointerDown = (e: MouseEvent) => {
       if (
+        profileOpen &&
         profileContainerRef.current &&
         !profileContainerRef.current.contains(e.target as Node)
       ) {
@@ -49,7 +59,10 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setProfileOpen(false);
+      if (e.key === 'Escape') {
+        setProfileOpen(false);
+        setSessionPromptOpen(false);
+      }
     };
     window.addEventListener('mousedown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
@@ -57,7 +70,15 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
       window.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [profileOpen]);
+  }, [profileOpen, sessionPromptOpen]);
+
+  const handleLaunchClick = () => {
+    if (shouldConfirmExistingSession) {
+      setSessionPromptOpen(true);
+      return;
+    }
+    onRunDiscovery();
+  };
 
   return (
     <div className="relative min-h-screen w-full overflow-hidden flex flex-col justify-between chemgen-hero-bg select-none">
@@ -606,7 +627,7 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
           <div className="mt-8 sm:mt-10">
             <button
               type="button"
-              onClick={onRunDiscovery}
+              onClick={handleLaunchClick}
               className="chemgen-cta-btn group inline-flex items-center gap-4 sm:gap-5 px-7 sm:px-9 py-3.5 sm:py-4 rounded-full text-base sm:text-lg font-display font-semibold tracking-tight cursor-pointer"
             >
               <Play className="w-5 h-5 text-white fill-white shrink-0" />
@@ -618,6 +639,88 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
           </div>
         </div>
       </main>
+
+      {/* Returning / Backward-Navigation Choice Dialog */}
+      {sessionPromptOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-md"
+          onClick={() => setSessionPromptOpen(false)}
+          role="presentation"
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="session-choice-title"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-cyan-400/45 bg-[#071326]/95 shadow-[0_24px_64px_rgba(0,0,0,0.75)] p-6 text-left space-y-5 text-slate-100"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <div className="text-[11px] font-mono uppercase tracking-widest text-[#22D3EE]">
+                  Welcome Back
+                </div>
+                <h2 id="session-choice-title" className="text-lg font-display font-bold text-white">
+                  Start New Discovery or Continue?
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSessionPromptOpen(false)}
+                aria-label="Close dialog"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/80 cursor-pointer transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+              You returned to the home page. Choose whether to start a new discovery session or continue with your previously entered data in Recent.
+            </p>
+
+            <div className="grid grid-cols-1 gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setSessionPromptOpen(false);
+                  onStartNewDiscovery();
+                }}
+                className="w-full flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl border border-cyan-400/60 bg-cyan-500/15 hover:bg-cyan-500/25 text-left transition-colors cursor-pointer"
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <RotateCcw className="w-4 h-4 text-[#22D3EE] shrink-0 mt-0.5" />
+                  <div>
+                    <div className="text-sm font-semibold text-white">New Discovery</div>
+                    <div className="text-xs text-slate-300 mt-0.5">
+                      Start the app fresh with clean default parameters.
+                    </div>
+                  </div>
+                </div>
+                <ArrowRight className="w-4 h-4 text-[#22D3EE] shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSessionPromptOpen(false);
+                  onContinueDiscovery();
+                }}
+                className="w-full flex items-center justify-between gap-3 px-4 py-3.5 rounded-xl border border-emerald-400/55 bg-emerald-500/15 hover:bg-emerald-500/25 text-left transition-colors cursor-pointer"
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <Clock className="w-4 h-4 text-[#4ADE80] shrink-0 mt-0.5" />
+                  <div>
+                    <div className="text-sm font-semibold text-white">Continue Discovery</div>
+                    <div className="text-xs text-slate-300 mt-0.5">
+                      Open your previously entered data and go to Recent.
+                    </div>
+                  </div>
+                </div>
+                <ArrowRight className="w-4 h-4 text-[#4ADE80] shrink-0" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Bottom Spacer Reserved for the Centered Flask & Rocky Terrain */}
       <div className="h-12 sm:h-16 pointer-events-none" aria-hidden="true" />

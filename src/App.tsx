@@ -81,9 +81,14 @@ export default function App() {
   const [historyEntries, setHistoryEntries] = useState<ResearchHistoryEntry[]>(initialHistoryLoad.entries);
   const [storageWarning, setStorageWarning] = useState<string | null>(initialHistoryLoad.warning);
 
-  const [navState, setNavState] = useState<{ history: ViewHistoryState[]; cursor: number }>({
+  const [navState, setNavState] = useState<{
+    history: ViewHistoryState[];
+    cursor: number;
+    returnedToLandingViaBack: boolean;
+  }>({
     history: [{ showLanding: true, activeTab: 'discovery' }],
     cursor: 0,
+    returnedToLandingViaBack: false,
   });
   const currentView = navState.history[navState.cursor] ?? { showLanding: true, activeTab: 'discovery' };
   const showLanding = currentView.showLanding;
@@ -315,7 +320,7 @@ export default function App() {
       } catch {
         // Ignore history pushState restrictions in embedded frames
       }
-      return { history: nextHistory, cursor: nextCursor };
+      return { history: nextHistory, cursor: nextCursor, returnedToLandingViaBack: false };
     });
   };
 
@@ -323,12 +328,17 @@ export default function App() {
     setNavState((prev) => {
       if (prev.cursor <= 0) return prev;
       const nextCursor = prev.cursor - 1;
+      const targetView = prev.history[nextCursor];
       try {
-        window.history.replaceState({ view: prev.history[nextCursor], cursor: nextCursor }, '');
+        window.history.replaceState({ view: targetView, cursor: nextCursor }, '');
       } catch {
         // Ignore history restrictions
       }
-      return { ...prev, cursor: nextCursor };
+      return {
+        ...prev,
+        cursor: nextCursor,
+        returnedToLandingViaBack: Boolean(targetView?.showLanding),
+      };
     });
   };
 
@@ -341,7 +351,7 @@ export default function App() {
       } catch {
         // Ignore history restrictions
       }
-      return { ...prev, cursor: nextCursor };
+      return { ...prev, cursor: nextCursor, returnedToLandingViaBack: false };
     });
   };
 
@@ -359,7 +369,13 @@ export default function App() {
       if (state && typeof state.cursor === 'number') {
         setNavState((prev) => {
           const clamped = Math.max(0, Math.min(prev.history.length - 1, state.cursor!));
-          return { ...prev, cursor: clamped };
+          const movedBack = clamped < prev.cursor;
+          const targetView = prev.history[clamped];
+          return {
+            ...prev,
+            cursor: clamped,
+            returnedToLandingViaBack: movedBack && Boolean(targetView?.showLanding),
+          };
         });
       }
     };
@@ -382,7 +398,57 @@ export default function App() {
 
   const handleRunDiscoveryFromLanding = () => {
     navigateTo(false, 'discovery');
-    void executeDiscovery(selectedTargetId, undefined, true);
+    void executeDiscovery(selectedTargetId, undefined, false);
+  };
+
+  const handleStartNewDiscovery = () => {
+    const freshWeights = { ...DEFAULT_WEIGHTS };
+    setSelectedTargetId(EMPTY_WORKSPACE_DRAFT.selectedTargetId);
+    setUseCustomCsv(false);
+    setCustomTargetName('');
+    setCustomCsvText('');
+    setUploadedFileName(null);
+    setWeights(freshWeights);
+    setEpochs(EMPTY_WORKSPACE_DRAFT.epochs);
+    setBatchSize(EMPTY_WORKSPACE_DRAFT.batchSize);
+    setTemperature(EMPTY_WORKSPACE_DRAFT.temperature);
+    setSeed(EMPTY_WORKSPACE_DRAFT.seed);
+    setResearchDraftQuery('');
+    setResearchDraftMode('fast');
+    setRestoredResearch(null);
+    setWorkspaceResetCount((c) => c + 1);
+    setCandidateFilter('all');
+    setResult(null);
+    setSelectedCandidateId(null);
+    setActiveDiscoveryId(null);
+    setRunError(null);
+    setCsvError(null);
+    navigateTo(false, 'discovery');
+    void executeDiscovery(
+      EMPTY_WORKSPACE_DRAFT.selectedTargetId,
+      {
+        weights: freshWeights,
+        n_epochs: EMPTY_WORKSPACE_DRAFT.epochs,
+        batch_size: EMPTY_WORKSPACE_DRAFT.batchSize,
+        temperature: EMPTY_WORKSPACE_DRAFT.temperature,
+        seed: EMPTY_WORKSPACE_DRAFT.seed,
+      },
+      false
+    );
+  };
+
+  const handleContinueDiscovery = () => {
+    if (!result) {
+      const latestDiscovery = historyEntries.find(
+        (entry): entry is DiscoveryHistoryEntry => entry.kind === 'discovery'
+      );
+      if (latestDiscovery) {
+        setResult(latestDiscovery.result);
+        setActiveDiscoveryId(latestDiscovery.id);
+        setSelectedCandidateId(latestDiscovery.result.candidates[0]?.compound_id || null);
+      }
+    }
+    navigateTo(false, 'recent');
   };
 
   const handleNavigateFromLanding = (tab: NavTab) => {
@@ -652,6 +718,9 @@ export default function App() {
       {showLanding ? (
         <LandingHero
           onRunDiscovery={handleRunDiscoveryFromLanding}
+          onStartNewDiscovery={handleStartNewDiscovery}
+          onContinueDiscovery={handleContinueDiscovery}
+          shouldConfirmExistingSession={navState.returnedToLandingViaBack}
           onNavigateTab={handleNavigateFromLanding}
           onOpenPrivacy={openPrivacyModalFromButton}
           canGoBack={canGoBack}

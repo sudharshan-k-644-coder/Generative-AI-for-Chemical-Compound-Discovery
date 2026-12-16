@@ -57,35 +57,43 @@ export default async function handler(req: VercelApiRequest, res: VercelApiRespo
       let lastErr: unknown = null;
 
       for (const model of candidates) {
-        try {
-          const response = await ai.models.generateContent({
-            model,
-            contents: prompt,
-            config: {
-              systemInstruction: RESEARCH_SYSTEM_INSTRUCTION,
-              ...(model === 'gemini-4-hydrogen'
-                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-                : {}),
-            },
-          });
-          const fullOutput = (response.text || '').trim();
-          if (!fullOutput) continue;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const response = await ai.models.generateContent({
+              model,
+              contents: prompt,
+              config: {
+                systemInstruction: RESEARCH_SYSTEM_INSTRUCTION,
+                ...(model === 'gemini-4-hydrogen'
+                  ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                  : {}),
+              },
+            });
+            const fullOutput = (response.text || '').trim();
+            if (!fullOutput) break;
 
-          sendJson(res, 200, {
-            mode: 'fast',
-            id: `fast_${Date.now()}`,
-            status: 'completed',
-            timeline: [],
-            fullOutput,
-            citations: [],
-            images: [],
-          });
-          return true;
-        } catch (err) {
-          lastErr = err;
-          const msg = err instanceof Error ? err.message : String(err);
-          if (msg.includes('API_KEY_INVALID') || msg.includes('API key not valid')) {
-            throw err;
+            sendJson(res, 200, {
+              mode: 'fast',
+              id: `fast_${Date.now()}`,
+              status: 'completed',
+              timeline: [],
+              fullOutput,
+              citations: [],
+              images: [],
+            });
+            return true;
+          } catch (err) {
+            lastErr = err;
+            const msg = err instanceof Error ? err.message : String(err);
+            if (msg.includes('API_KEY_INVALID') || msg.includes('API key not valid')) {
+              throw err;
+            }
+            const isTransient = msg.includes('503') || msg.includes('UNAVAILABLE') || msg.includes('high demand');
+            if (isTransient && attempt === 0) {
+              await new Promise((resolve) => setTimeout(resolve, 1200));
+              continue;
+            }
+            break;
           }
         }
       }
@@ -113,9 +121,6 @@ export default async function handler(req: VercelApiRequest, res: VercelApiRespo
           };
         };
         const meta = candidate0.groundingMetadata;
-        const queries = Array.isArray(meta?.webSearchQueries)
-          ? meta.webSearchQueries.map((q) => sanitizeText(q, 160)).filter(Boolean)
-          : [];
         const chunks = Array.isArray(meta?.groundingChunks) ? meta.groundingChunks : [];
 
         const citationsMap = new Map<string, { title: string; url: string }>();
@@ -131,33 +136,12 @@ export default async function handler(req: VercelApiRequest, res: VercelApiRespo
         }
 
         const citations = Array.from(citationsMap.values());
-        const timeline: Array<{
-          type: string;
-          text: string;
-          queries?: string[];
-          urls?: Array<{ title?: string; url: string }>;
-        }> = [];
-
-        if (queries.length > 0) {
-          timeline.push({
-            type: 'google_search_call',
-            text: `Searched: ${queries.join(' | ')}`,
-            queries,
-          });
-        }
-        if (citations.length > 0) {
-          timeline.push({
-            type: 'google_search_result',
-            text: `Verified ${citations.length} live web source${citations.length === 1 ? '' : 's'}`,
-            urls: citations,
-          });
-        }
 
         sendJson(res, 200, {
           mode: 'fast',
           id: `fast_${Date.now()}`,
           status: 'completed',
-          timeline,
+          timeline: [],
           fullOutput,
           citations,
           images: [],
@@ -217,11 +201,15 @@ export default async function handler(req: VercelApiRequest, res: VercelApiRespo
         ? 403
         : rawMessage.includes('429') || rawMessage.includes('RESOURCE_EXHAUSTED')
         ? 429
+        : rawMessage.includes('503') || rawMessage.includes('UNAVAILABLE')
+        ? 503
         : 500;
 
     sendJson(res, statusCode, {
       error:
-        statusCode === 500
+        statusCode === 503
+          ? 'Gemini AI is temporarily busy due to high demand. Please retry in a few seconds.'
+          : statusCode === 500
           ? 'Failed to run research query.'
           : statusCode === 400
           ? 'Invalid Gemini API key configured on the server.'
