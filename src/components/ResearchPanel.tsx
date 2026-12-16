@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   BookOpen,
   Check,
-  CheckCircle2,
   Copy,
   FlaskConical,
   Globe,
@@ -25,6 +24,7 @@ import {
 } from '../types/discovery';
 import { MarkdownReport } from './MarkdownReport';
 import { PillNav, PillNavItem, PillNavTheme } from './PillNav';
+import { validateResearchQueryInput } from '../utils/localStorageStore';
 
 type PresetKind = 'overview' | 'target' | 'patent' | 'synthesis' | 'custom';
 type SearchMode = 'fast' | 'deep';
@@ -36,6 +36,9 @@ interface ResearchPanelProps {
   selectedCandidate: CandidateMolecule | null;
   discoveryResult?: DiscoveryRunResponse | null;
   restoredEntry?: DeepResearchHistoryEntry | null;
+  initialQuery?: string;
+  initialMode?: SearchMode;
+  onDraftChange?: (query: string, mode: SearchMode) => void;
   themeMode?: PillNavTheme;
   onSaveHistory?: (entry: DeepResearchHistoryEntry) => void;
 }
@@ -85,14 +88,15 @@ export const ResearchPanel: React.FC<ResearchPanelProps> = ({
   selectedCandidate,
   discoveryResult,
   restoredEntry,
+  initialQuery = '',
+  initialMode = 'fast',
+  onDraftChange,
   themeMode = 'light',
   onSaveHistory,
 }) => {
-  const [activePreset, setActivePreset] = useState<PresetKind>('overview');
-  const [searchMode, setSearchMode] = useState<SearchMode>('fast');
-  const [query, setQuery] = useState(() =>
-    buildPresetPrompt('overview', targetName, targetChemblId, targetPdbId, selectedCandidate)
-  );
+  const [activePreset, setActivePreset] = useState<PresetKind>('custom');
+  const [searchMode, setSearchMode] = useState<SearchMode>(initialMode);
+  const [query, setQuery] = useState<string>(initialQuery);
 
   const [isRunning, setIsRunning] = useState(false);
   const [interactionId, setInteractionId] = useState<string | null>(null);
@@ -126,7 +130,12 @@ export const ResearchPanel: React.FC<ResearchPanelProps> = ({
     };
   }, [cancelOngoingRequest]);
 
-  // Keep preset prompts synced when the user switches target or candidate in Discovery
+  // Sync user's typed draft & mode into localStorage whenever changed
+  useEffect(() => {
+    onDraftChange?.(query, searchMode);
+  }, [query, searchMode, onDraftChange]);
+
+  // Keep preset prompts synced only when user explicitly selected a preset button
   useEffect(() => {
     if (activePreset !== 'custom' && !isRunning) {
       setQuery(buildPresetPrompt(activePreset, targetName, targetChemblId, targetPdbId, selectedCandidate));
@@ -294,9 +303,13 @@ export const ResearchPanel: React.FC<ResearchPanelProps> = ({
 
   const runSearch = useCallback(
     async (promptToRun?: string, modeOverride?: SearchMode) => {
-      const trimmed = (promptToRun ?? query).trim();
+      const validation = validateResearchQueryInput(promptToRun ?? query);
+      if (!validation.ok) {
+        setErrorMsg(validation.error);
+        return;
+      }
+      const trimmed = validation.cleaned;
       const activeMode = modeOverride ?? searchMode;
-      if (!trimmed) return;
 
       cancelOngoingRequest();
       const runToken = activeRunTokenRef.current;
@@ -920,7 +933,7 @@ export const ResearchPanel: React.FC<ResearchPanelProps> = ({
         </div>
       )}
 
-      {(fullOutput || timeline.length > 0 || isRunning) && (
+      {(fullOutput || citations.length > 0 || isRunning) && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
           {/* Formatted Clear Findings Report */}
           <div className="lg:col-span-2 hf-card border hf-border rounded-xl shadow-xs p-5 sm:p-6 space-y-5">
@@ -985,7 +998,7 @@ export const ResearchPanel: React.FC<ResearchPanelProps> = ({
             )}
           </div>
 
-          {/* Right Sidebar: Verified Sources & Search Steps */}
+          {/* Right Sidebar: Verified Sources */}
           <div className="space-y-5">
             <div className="hf-card border hf-border rounded-xl shadow-xs p-5 space-y-3">
               <div className="flex items-center justify-between border-b hf-border-subtle pb-2.5">
@@ -1018,37 +1031,6 @@ export const ResearchPanel: React.FC<ResearchPanelProps> = ({
                       </a>
                     ) : null
                   )}
-                </div>
-              )}
-            </div>
-
-            <div className="hf-card border hf-border rounded-xl shadow-xs p-5 space-y-3">
-              <div className="flex items-center justify-between border-b hf-border-subtle pb-2.5">
-                <h3 className="text-sm font-semibold hf-text">Search Steps</h3>
-                <span className="text-xs font-mono hf-text-muted">
-                  {status === 'completed' ? (
-                    <span className="text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1">
-                      <CheckCircle2 className="w-3.5 h-3.5" /> Done
-                    </span>
-                  ) : (
-                    <span className="text-blue-700 dark:text-sky-400">{status}</span>
-                  )}
-                </span>
-              </div>
-              {timeline.length === 0 ? (
-                <p className="text-xs hf-text-muted">
-                  {isRunning ? 'Running search queries...' : 'Search steps will appear here.'}
-                </p>
-              ) : (
-                <div className="space-y-2.5 max-h-[320px] overflow-y-auto pr-1">
-                  {timeline.map((step, i) => (
-                    <div key={i} className="text-xs border hf-border hf-surface-2 rounded-lg p-2.5 space-y-1">
-                      <div className="font-mono text-[10px] hf-text-muted uppercase">
-                        {step.type.replace(/_/g, ' ')}
-                      </div>
-                      <div className="hf-text-secondary leading-relaxed break-words">{step.text}</div>
-                    </div>
-                  ))}
                 </div>
               )}
             </div>

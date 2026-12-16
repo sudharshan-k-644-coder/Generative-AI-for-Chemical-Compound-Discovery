@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { MotionConfig } from 'motion/react';
 import {
   Activity,
@@ -45,26 +45,42 @@ import { Galaxy } from './components/Galaxy';
 import { LandingHero } from './components/LandingHero';
 import { exportDiscoveryPdf } from './utils/pdfExporter';
 import { TARGET_SUMMARIES, runDiscoveryPipeline } from './engine/discoveryEngine';
+import {
+  clearAllBrowserUserData,
+  DEFAULT_WEIGHTS,
+  EMPTY_WORKSPACE_DRAFT,
+  loadHistoryEntries,
+  loadStorageConsent,
+  loadThemeMode,
+  loadWorkspaceDraft,
+  MAX_CLIENT_CSV_BYTES,
+  sanitizeTextInput,
+  saveHistoryEntries,
+  saveWorkspaceDraft,
+  STORAGE_CONSENT_KEY,
+  THEME_STORAGE_KEY,
+  ThemeMode,
+  validateCustomCsvInput,
+} from './utils/localStorageStore';
 
 type NavTab = 'discovery' | 'validation' | 'evaluation' | 'research' | 'recent';
-type ThemeMode = 'light' | 'dark' | 'reading';
 
 interface ViewHistoryState {
   showLanding: boolean;
   activeTab: NavTab;
 }
 
-const HISTORY_STORAGE_KEY = 'helixforge_research_history_v1';
-const THEME_STORAGE_KEY = 'helixforge_theme_mode';
-const STORAGE_CONSENT_KEY = 'helixforge_storage_consent';
-const MAX_CLIENT_CSV_BYTES = 1_400_000;
-
-const SAMPLE_CHEMBL_CSV = `molecule_chembl_id,canonical_smiles,pchembl_value,standard_type
-CHEMBL553,COCCOc1cc2ncnc(Nc3cccc(C#C)c3)c2cc1OCCOC,8.70,IC50
-CHEMBL939,COc1cc2ncnc(Nc3ccc(F)c(Cl)c3)c2cc1OCCCN1CCOCC1,7.48,IC50
-CHEMBL3353410,Cn1cc(-c2nc(Nc3ccc(N4CCN(C)CC4)cc3OC)ncc2)c2ccccc21,8.40,IC50`;
+const ALLOWED_TARGET_SET = new Set(TARGET_SUMMARIES.map((t) => t.target_id));
 
 export default function App() {
+  const [consentLocalStorage, setConsentLocalStorage] = useState<boolean>(() => loadStorageConsent());
+
+  const [initialHistoryLoad] = useState(() => loadHistoryEntries(loadStorageConsent()));
+  const [initialDraft] = useState(() => loadWorkspaceDraft(loadStorageConsent(), ALLOWED_TARGET_SET));
+
+  const [historyEntries, setHistoryEntries] = useState<ResearchHistoryEntry[]>(initialHistoryLoad.entries);
+  const [storageWarning, setStorageWarning] = useState<string | null>(initialHistoryLoad.warning);
+
   const [navState, setNavState] = useState<{ history: ViewHistoryState[]; cursor: number }>({
     history: [{ showLanding: true, activeTab: 'discovery' }],
     cursor: 0,
@@ -75,67 +91,65 @@ export default function App() {
   const canGoBack = navState.cursor > 0;
   const canGoForward = navState.cursor < navState.history.length - 1;
   const [targets, setTargets] = useState<TargetSummary[]>(TARGET_SUMMARIES);
-  const [selectedTargetId, setSelectedTargetId] = useState<string>('EGFR');
+  const [selectedTargetId, setSelectedTargetId] = useState<string>(initialDraft.selectedTargetId);
 
-  // Custom ChEMBL CSV upload
-  const [useCustomCsv, setUseCustomCsv] = useState(false);
-  const [customTargetName, setCustomTargetName] = useState('Custom Kinase Target');
-  const [customCsvText, setCustomCsvText] = useState(SAMPLE_CHEMBL_CSV);
+  // Custom ChEMBL CSV upload (empty by default for new visitors)
+  const [useCustomCsv, setUseCustomCsv] = useState<boolean>(initialDraft.useCustomCsv);
+  const [customTargetName, setCustomTargetName] = useState<string>(initialDraft.customTargetName);
+  const [customCsvText, setCustomCsvText] = useState<string>(initialDraft.customCsvText);
 
   // 4-objective weights & RL config
-  const [weights, setWeights] = useState({
-    binding: 0.35,
-    sa: 0.2,
-    admet: 0.25,
-    patent: 0.2,
-  });
-  const [epochs, setEpochs] = useState(6);
-  const [batchSize, setBatchSize] = useState(18);
-  const [temperature, setTemperature] = useState(1.0);
-  const [seed, setSeed] = useState(42);
+  const [weights, setWeights] = useState(initialDraft.weights);
+  const [epochs, setEpochs] = useState(initialDraft.epochs);
+  const [batchSize, setBatchSize] = useState(initialDraft.batchSize);
+  const [temperature, setTemperature] = useState(initialDraft.temperature);
+  const [seed, setSeed] = useState(initialDraft.seed);
+
+  // Research draft state persisted in localStorage
+  const [researchDraftQuery, setResearchDraftQuery] = useState(initialDraft.researchQuery);
+  const [researchDraftMode, setResearchDraftMode] = useState<'fast' | 'deep'>(initialDraft.researchMode);
+
+  // Restore last viewed Discovery run for returning users; new visitors start with null (empty state)
+  const initialDiscoveryEntry = useMemo(() => {
+    const discEntries = initialHistoryLoad.entries.filter(
+      (e): e is DiscoveryHistoryEntry => e.kind === 'discovery'
+    );
+    if (discEntries.length === 0) return null;
+    if (initialDraft.activeDiscoveryId) {
+      const matched = discEntries.find((e) => e.id === initialDraft.activeDiscoveryId);
+      if (matched) return matched;
+    }
+    return discEntries[0];
+  }, [initialHistoryLoad.entries, initialDraft.activeDiscoveryId]);
+
+  const [activeDiscoveryId, setActiveDiscoveryId] = useState<string | null>(
+    initialDiscoveryEntry?.id ?? null
+  );
 
   // Run state & results
   const [isRunning, setIsRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
-  const [result, setResult] = useState<DiscoveryRunResponse | null>(null);
-  const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(null);
+  const [result, setResult] = useState<DiscoveryRunResponse | null>(
+    initialDiscoveryEntry?.result ?? null
+  );
+  const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(
+    initialDiscoveryEntry?.result.candidates[0]?.compound_id ?? null
+  );
   const [candidateFilter, setCandidateFilter] = useState<'all' | 'pareto' | 'novel'>('all');
   const [copiedSmiles, setCopiedSmiles] = useState(false);
   const [dossierOpen, setDossierOpen] = useState(false);
   const [csvModalOpen, setCsvModalOpen] = useState(false);
   const [csvModalAnchor, setCsvModalAnchor] = useState<DOMRect | null>(null);
-  const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
+  const [uploadedFileName, setUploadedFileName] = useState<string | null>(initialDraft.uploadedFileName);
   const [csvError, setCsvError] = useState<string | null>(null);
   const [isDraggingCsv, setIsDraggingCsv] = useState(false);
-  const [consentLocalStorage, setConsentLocalStorage] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(STORAGE_CONSENT_KEY) !== 'false';
-    } catch {
-      return false;
-    }
-  });
   const [privacyModalOpen, setPrivacyModalOpen] = useState(false);
   const [privacyModalAnchor, setPrivacyModalAnchor] = useState<DOMRect | null>(null);
+  const [confirmPrivacyClear, setConfirmPrivacyClear] = useState(false);
   const [storageNotice, setStorageNotice] = useState<string | null>(null);
-  const [historyEntries, setHistoryEntries] = useState<ResearchHistoryEntry[]>(() => {
-    try {
-      if (localStorage.getItem(STORAGE_CONSENT_KEY) === 'false') return [];
-      const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
-      return raw ? (JSON.parse(raw) as ResearchHistoryEntry[]) : [];
-    } catch {
-      return [];
-    }
-  });
   const [restoredResearch, setRestoredResearch] = useState<DeepResearchHistoryEntry | null>(null);
-  const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
-    try {
-      const saved = localStorage.getItem(THEME_STORAGE_KEY);
-      if (saved === 'dark' || saved === 'reading' || saved === 'light') return saved;
-    } catch {
-      // Ignore storage access errors
-    }
-    return 'light';
-  });
+  const [workspaceResetCount, setWorkspaceResetCount] = useState(0);
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => loadThemeMode(loadStorageConsent()));
 
   useEffect(() => {
     const root = document.documentElement;
@@ -150,6 +164,52 @@ export default function App() {
     }
   }, [themeMode, consentLocalStorage]);
 
+  // Debounced persistence of user-entered parameters, custom CSV, and drafts in browser localStorage
+  useEffect(() => {
+    if (!consentLocalStorage) return;
+    const timer = window.setTimeout(() => {
+      saveWorkspaceDraft(
+        {
+          selectedTargetId,
+          useCustomCsv,
+          customTargetName,
+          customCsvText,
+          uploadedFileName,
+          weights,
+          epochs,
+          batchSize,
+          temperature,
+          seed,
+          researchQuery: researchDraftQuery,
+          researchMode: researchDraftMode,
+          activeDiscoveryId,
+        },
+        consentLocalStorage
+      );
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [
+    consentLocalStorage,
+    selectedTargetId,
+    useCustomCsv,
+    customTargetName,
+    customCsvText,
+    uploadedFileName,
+    weights,
+    epochs,
+    batchSize,
+    temperature,
+    seed,
+    researchDraftQuery,
+    researchDraftMode,
+    activeDiscoveryId,
+  ]);
+
+  const handleResearchDraftChange = useCallback((q: string, m: 'fast' | 'deep') => {
+    setResearchDraftQuery(q);
+    setResearchDraftMode(m);
+  }, []);
+
   const setStorageConsentPreference = (enabled: boolean) => {
     setConsentLocalStorage(enabled);
     setStorageNotice(null);
@@ -157,53 +217,69 @@ export default function App() {
       localStorage.setItem(STORAGE_CONSENT_KEY, enabled ? 'true' : 'false');
       if (enabled) {
         localStorage.setItem(THEME_STORAGE_KEY, themeMode);
-        localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(historyEntries.slice(0, 25)));
-      } else {
-        localStorage.removeItem(HISTORY_STORAGE_KEY);
-        localStorage.removeItem(THEME_STORAGE_KEY);
+        const saveRes = saveHistoryEntries(historyEntries, true);
+        if (!saveRes.ok && saveRes.error) {
+          setStorageWarning(saveRes.error);
+        }
       }
     } catch {
       // Ignore storage errors
     }
   };
 
-  const clearLocalStorage = () => {
-    try {
-      localStorage.removeItem(HISTORY_STORAGE_KEY);
-      localStorage.removeItem(THEME_STORAGE_KEY);
-      localStorage.removeItem(STORAGE_CONSENT_KEY);
-    } catch {
-      // Ignore storage errors
-    }
+  const clearAllMyData = () => {
+    clearAllBrowserUserData();
     setHistoryEntries([]);
-    setStorageNotice('Saved browser history and local preferences have been cleared.');
+    setStorageWarning(null);
+    setResult(null);
+    setSelectedCandidateId(null);
+    setActiveDiscoveryId(null);
+    setRestoredResearch(null);
+    setSelectedTargetId(EMPTY_WORKSPACE_DRAFT.selectedTargetId);
+    setUseCustomCsv(false);
+    setCustomTargetName('');
+    setCustomCsvText('');
+    setUploadedFileName(null);
+    setWeights({ ...DEFAULT_WEIGHTS });
+    setEpochs(EMPTY_WORKSPACE_DRAFT.epochs);
+    setBatchSize(EMPTY_WORKSPACE_DRAFT.batchSize);
+    setTemperature(EMPTY_WORKSPACE_DRAFT.temperature);
+    setSeed(EMPTY_WORKSPACE_DRAFT.seed);
+    setResearchDraftQuery('');
+    setResearchDraftMode('fast');
+    setRunError(null);
+    setCsvError(null);
+    setConfirmPrivacyClear(false);
+    setWorkspaceResetCount((c) => c + 1);
+    setStorageNotice('All your saved runs, custom inputs, and local settings have been permanently cleared from this browser.');
   };
 
   const persistHistory = (next: ResearchHistoryEntry[]) => {
-    const trimmed = next.slice(0, 25);
-    setHistoryEntries(trimmed);
-    if (!consentLocalStorage) return;
-    try {
-      localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(trimmed));
-    } catch {
-      // Ignore storage quota errors
+    setHistoryEntries(next);
+    const saveRes = saveHistoryEntries(next, consentLocalStorage);
+    if (!saveRes.ok && saveRes.error) {
+      setStorageWarning(saveRes.error);
+    } else {
+      setStorageWarning(null);
     }
   };
 
-  const upsertHistoryEntry = (entry: ResearchHistoryEntry) => {
-    setHistoryEntries((prev) => {
-      const without = prev.filter((item) => item.id !== entry.id);
-      const next = [entry, ...without].slice(0, 25);
-      if (consentLocalStorage) {
-        try {
-          localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(next));
-        } catch {
-          // Ignore storage quota errors
+  const upsertHistoryEntry = useCallback(
+    (entry: ResearchHistoryEntry) => {
+      setHistoryEntries((prev) => {
+        const without = prev.filter((item) => item.id !== entry.id);
+        const next = [entry, ...without];
+        const saveRes = saveHistoryEntries(next, consentLocalStorage);
+        if (!saveRes.ok && saveRes.error) {
+          setStorageWarning(saveRes.error);
+        } else {
+          setStorageWarning(null);
         }
-      }
-      return next;
-    });
-  };
+        return next;
+      });
+    },
+    [consentLocalStorage]
+  );
 
   useEffect(() => {
     fetch('/api/targets')
@@ -222,19 +298,6 @@ export default function App() {
         }
       })
       .catch(() => {});
-
-    // Pre-warm EGFR discovery silently so workbench is populated if opened directly
-    executeDiscovery(
-      'EGFR',
-      {
-        weights: { binding: 0.35, sa: 0.2, admet: 0.25, patent: 0.2 },
-        n_epochs: 6,
-        batch_size: 18,
-        temperature: 1.0,
-        seed: 42,
-      },
-      false
-    );
   }, []);
 
   const navigateTo = (nextShowLanding: boolean, nextTab: NavTab) => {
@@ -324,9 +387,6 @@ export default function App() {
 
   const handleNavigateFromLanding = (tab: NavTab) => {
     navigateTo(false, tab);
-    if (!result && !isRunning) {
-      void executeDiscovery(selectedTargetId, undefined, false);
-    }
   };
 
   const executeDiscovery = async (
@@ -361,15 +421,25 @@ export default function App() {
       ? customTargetName
       : undefined;
 
+    if (usingCustom && payloadCustomCsv !== undefined) {
+      const csvCheck = validateCustomCsvInput(payloadCustomCsv);
+      if (!csvCheck.ok) {
+        setRunError(csvCheck.error);
+        setIsRunning(false);
+        return;
+      }
+    }
+
     const applyDiscoverySuccess = (typed: DiscoveryRunResponse) => {
       setResult(typed);
       if (typed.candidates?.length > 0) {
         setSelectedCandidateId(typed.candidates[0].compound_id);
       }
-      if (recordHistory || historyEntries.length === 0) {
+      if (recordHistory) {
         const top = typed.candidates[0];
+        const entryId = `disc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
         const entry: DiscoveryHistoryEntry = {
-          id: `disc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          id: entryId,
           kind: 'discovery',
           createdAt: new Date().toISOString(),
           targetId: typed.target.target_id,
@@ -385,6 +455,7 @@ export default function App() {
           candidateCount: typed.candidates.length,
           result: typed,
         };
+        setActiveDiscoveryId(entryId);
         upsertHistoryEntry(entry);
       }
     };
@@ -480,6 +551,11 @@ export default function App() {
 
   const loadCsvFile = (file: File) => {
     setCsvError(null);
+    const isCsvName = file.name.toLowerCase().endsWith('.csv') || file.type === 'text/csv';
+    if (!isCsvName) {
+      setCsvError('Please select a valid .csv file.');
+      return;
+    }
     if (file.size > MAX_CLIENT_CSV_BYTES) {
       setCsvError('CSV file exceeds the 1.4 MB upload limit. Please trim to at most 250 bioactivity rows.');
       return;
@@ -487,13 +563,16 @@ export default function App() {
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        if (!reader.result.trim()) {
-          setCsvError('Uploaded CSV file is empty.');
+        const checked = validateCustomCsvInput(reader.result);
+        if (!checked.ok) {
+          setCsvError(checked.error);
           return;
         }
-        setCustomCsvText(reader.result);
-        setUploadedFileName(file.name);
-        setCustomTargetName(file.name.replace(/\.csv$/i, '').trim() || 'Custom Target');
+        setCustomCsvText(checked.cleaned);
+        setUploadedFileName(sanitizeTextInput(file.name, 160));
+        setCustomTargetName(
+          sanitizeTextInput(file.name.replace(/\.csv$/i, '').trim(), 120) || 'Custom Target'
+        );
         setUseCustomCsv(true);
       }
     };
@@ -518,6 +597,7 @@ export default function App() {
 
   const openPrivacyModalFromButton = (el: HTMLElement) => {
     setStorageNotice(null);
+    setConfirmPrivacyClear(false);
     setPrivacyModalAnchor(el.getBoundingClientRect());
     setPrivacyModalOpen(true);
   };
@@ -713,6 +793,22 @@ export default function App() {
       {/* Main Content Container */}
       <main className="relative z-10 flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 pt-5 pb-8 space-y-5">
 
+        {storageWarning && (
+          <div className="bg-amber-50 dark:bg-amber-950/40 reading:bg-amber-100/70 border border-amber-200 dark:border-amber-800/70 rounded-xl p-4 flex items-center justify-between gap-3 text-xs sm:text-sm text-amber-950 dark:text-amber-200">
+            <div className="flex items-center gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              <span>{storageWarning}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStorageWarning(null)}
+              className="text-xs font-semibold underline shrink-0 cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         {runError && (
           <div className="bg-rose-50 dark:bg-rose-950/40 reading:bg-rose-100/70 border border-rose-200 dark:border-rose-800/70 rounded-xl p-4 flex items-center gap-3 text-sm text-rose-900 dark:text-rose-200">
             <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
@@ -728,15 +824,15 @@ export default function App() {
               <div className="space-y-1">
                 <div className="text-xs font-mono text-blue-700 dark:text-cyan-400 reading:text-amber-800">
                   {useCustomCsv
-                    ? `Custom Dataset · ${customTargetName}${uploadedFileName ? ` · ${uploadedFileName}` : ''}`
+                    ? `Custom Dataset · ${customTargetName || 'Custom Target'}${uploadedFileName ? ` · ${uploadedFileName}` : ''}`
                     : result
                     ? `${result.target.target_id} · ${result.target.chembl_id} · PDB ${result.target.pdb_id} · UniProt ${result.target.uniprot_id}`
                     : 'Multi-Objective Generative Compound Discovery'}
                 </div>
                 <h1 className="text-xl sm:text-2xl font-display font-bold hf-text">
                   {useCustomCsv
-                    ? customTargetName
-                    : result?.target.name || 'EGFR Kinase Lead Optimization'}
+                    ? customTargetName || 'Custom Target'
+                    : result?.target.name || 'Compound Discovery Workbench'}
                 </h1>
                 <p className="text-xs sm:text-sm hf-text-secondary max-w-2xl">
                   Propose novel molecular structures optimized for target protein binding, synthetic accessibility, ADMET safety, and patent novelty, then verify hits with docking simulations and retrosynthetic analysis.
@@ -843,7 +939,7 @@ export default function App() {
                   ) : (
                     <div className="p-3 bg-emerald-50/80 dark:bg-emerald-950/35 reading:bg-emerald-100/60 border border-emerald-200 dark:border-emerald-800/70 rounded-lg flex items-center justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="text-xs font-semibold text-emerald-950 dark:text-emerald-200 reading:text-emerald-950 truncate">{customTargetName}</div>
+                        <div className="text-xs font-semibold text-emerald-950 dark:text-emerald-200 reading:text-emerald-950 truncate">{customTargetName || 'Custom Target'}</div>
                         <div className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400 reading:text-emerald-800 truncate">
                           {uploadedFileName || 'Custom ChEMBL CSV active'}
                         </div>
@@ -1043,7 +1139,7 @@ export default function App() {
                               : 'Ready for Discovery Run'}
                           </div>
                           <h2 className="text-lg sm:text-xl font-display font-bold hf-text">
-                            {useCustomCsv ? customTargetName : activeTarget?.name || 'EGFR Kinase Discovery'}
+                            {useCustomCsv ? customTargetName || 'Custom Target' : activeTarget?.name || 'Compound Discovery Workbench'}
                           </h2>
                           <p className="text-xs sm:text-sm hf-text-secondary">
                             Click <strong>Run Discovery</strong> on the left or below to generate novel compounds, rank them across all 4 objectives, and run docking + retrosynthesis validation.
@@ -1562,12 +1658,16 @@ export default function App() {
         {/* TAB 4: AUTONOMOUS DEEP RESEARCH */}
         {activeTab === 'research' && (
           <ResearchPanel
+            key={workspaceResetCount}
             targetName={result?.target.name || 'EGFR Kinase'}
             targetChemblId={result?.target.chembl_id || 'CHEMBL203'}
             targetPdbId={result?.target.pdb_id || '1M17'}
             selectedCandidate={selectedCandidate}
             discoveryResult={result}
             restoredEntry={restoredResearch}
+            initialQuery={researchDraftQuery}
+            initialMode={researchDraftMode}
+            onDraftChange={handleResearchDraftChange}
             themeMode={themeMode}
             onSaveHistory={upsertHistoryEntry}
           />
@@ -1577,6 +1677,9 @@ export default function App() {
         {activeTab === 'recent' && (
           <RecentHistoryPanel
             entries={historyEntries}
+            hasSavedWorkspaceData={Boolean(
+              customCsvText.trim() || customTargetName.trim() || researchDraftQuery.trim()
+            )}
             themeMode={themeMode}
             onRestoreDiscovery={(entry) => {
               setSelectedTargetId(entry.targetId === 'CUSTOM' ? 'EGFR' : entry.targetId);
@@ -1585,6 +1688,7 @@ export default function App() {
               setBatchSize(entry.batchSize);
               setTemperature(entry.temperature);
               setResult(entry.result);
+              setActiveDiscoveryId(entry.id);
               setSelectedCandidateId(entry.result.candidates[0]?.compound_id || null);
               navigateTo(false, 'discovery');
             }}
@@ -1593,9 +1697,13 @@ export default function App() {
               navigateTo(false, 'research');
             }}
             onDeleteEntry={(id) => {
-              persistHistory(historyEntries.filter((e) => e.id !== id));
+              const next = historyEntries.filter((e) => e.id !== id);
+              persistHistory(next);
+              if (activeDiscoveryId === id) {
+                setActiveDiscoveryId(null);
+              }
             }}
-            onClearAll={() => persistHistory([])}
+            onClearAll={clearAllMyData}
           />
         )}
       </main>
@@ -1687,18 +1795,19 @@ export default function App() {
               <label htmlFor="custom-csv-textarea" className="text-xs font-medium hf-text-secondary">
                 CSV Preview / Direct Edit
               </label>
-              <button
-                type="button"
-                onClick={() => {
-                  setCsvError(null);
-                  setCustomCsvText(SAMPLE_CHEMBL_CSV);
-                  setUploadedFileName(null);
-                  setCustomTargetName('Custom Kinase Target');
-                }}
-                className="text-[11px] font-medium text-blue-600 dark:text-cyan-400 reading:text-amber-800 hover:underline"
-              >
-                Load Sample EGFR CSV
-              </button>
+              {customCsvText && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCsvError(null);
+                    setCustomCsvText('');
+                    setUploadedFileName(null);
+                  }}
+                  className="text-[11px] font-medium hf-text-muted hover:text-rose-600 cursor-pointer"
+                >
+                  Clear CSV Input
+                </button>
+              )}
             </div>
 
             <textarea
@@ -1709,6 +1818,7 @@ export default function App() {
                 setCustomCsvText(e.target.value);
               }}
               rows={6}
+              placeholder={'molecule_chembl_id,canonical_smiles,pchembl_value,standard_type\nCHEMBL_ID,SMILES_STRING,7.50,IC50'}
               className="w-full p-3 text-xs font-mono hf-surface-2 border hf-border hf-text rounded-lg focus:outline-none focus:border-cyan-500"
             />
           </div>
@@ -1725,16 +1835,18 @@ export default function App() {
                 type="button"
                 disabled={!customCsvText.trim()}
                 onClick={() => {
-                  const trimmedCsv = customCsvText.trim();
-                  if (!trimmedCsv) {
-                    setCsvError('Please upload or paste CSV content before running discovery.');
+                  const checked = validateCustomCsvInput(customCsvText);
+                  if (!checked.ok) {
+                    setCsvError(checked.error);
                     return;
                   }
-                  const targetLabel = customTargetName.trim() || 'Custom Target';
+                  const targetLabel = sanitizeTextInput(customTargetName, 120).trim() || 'Custom Target';
+                  setCustomCsvText(checked.cleaned);
+                  setCustomTargetName(targetLabel);
                   setUseCustomCsv(true);
                   setCsvModalOpen(false);
                   executeDiscovery(undefined, undefined, true, {
-                    customCsv: trimmedCsv,
+                    customCsv: checked.cleaned,
                     customTargetName: targetLabel,
                   });
                 }}
@@ -1881,16 +1993,35 @@ export default function App() {
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t hf-border-subtle">
               <span className="text-[11px] font-mono hf-text-muted">
-                Saved entries in session: {historyEntries.length}
+                Saved entries in this browser: {historyEntries.length}
               </span>
-              <button
-                type="button"
-                onClick={clearLocalStorage}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 rounded-lg hover:opacity-90"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Clear Local Storage Data</span>
-              </button>
+              {!confirmPrivacyClear ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmPrivacyClear(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 rounded-lg hover:opacity-90 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Clear my data</span>
+                </button>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmPrivacyClear(false)}
+                    className="px-2.5 py-1.5 text-xs font-medium hf-card border hf-border hf-text rounded-lg hover:opacity-85 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={clearAllMyData}
+                    className="px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg cursor-pointer"
+                  >
+                    Confirm Clear
+                  </button>
+                </div>
+              )}
             </div>
 
             {storageNotice && (

@@ -438,7 +438,7 @@ app.post('/api/research', researchLimiter, async (req, res) => {
   try {
     const ai = createGeminiClient(apiKey);
 
-    const runStandardGeminiSynthesis = async (reasonNote?: string) => {
+    const runStandardGeminiSynthesis = async () => {
       const candidates = ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'] as const;
       let lastErr: unknown = null;
 
@@ -457,24 +457,11 @@ app.post('/api/research', researchLimiter, async (req, res) => {
           const fullOutput = (response.text ?? '').trim();
           if (!fullOutput) continue;
 
-          const timeline: Array<{
-            type: string;
-            text: string;
-            queries?: string[];
-            urls?: Array<{ title?: string; url: string }>;
-          }> = [];
-          timeline.push({
-            type: 'thought',
-            text: reasonNote
-              ? `${reasonNote} Generated report via ${model}.`
-              : `Completed structured research synthesis via ${model}.`,
-          });
-
           res.json({
             mode: 'fast',
             id: `fast_${Date.now()}`,
             status: 'completed',
-            timeline,
+            timeline: [],
             fullOutput,
             citations: [],
             images: [],
@@ -567,9 +554,7 @@ app.post('/api/research', researchLimiter, async (req, res) => {
         if (msg.includes('API_KEY_INVALID') || msg.includes('API key not valid')) {
           throw searchErr;
         }
-        await runStandardGeminiSynthesis(
-          'Live Google Search grounding quota is limited on your current API key; used direct Gemini AI synthesis instead.'
-        );
+        await runStandardGeminiSynthesis();
         return;
       }
     }
@@ -597,9 +582,7 @@ app.post('/api/research', researchLimiter, async (req, res) => {
       if (msg.includes('API_KEY_INVALID') || msg.includes('API key not valid')) {
         throw deepErr;
       }
-      await runStandardGeminiSynthesis(
-        'Deep Research Agent requires a paid billing tier on this key; completed full briefing using standard Gemini AI.'
-      );
+      await runStandardGeminiSynthesis();
     }
   } catch (err: unknown) {
     const rawMessage = err instanceof Error ? err.message : String(err);
