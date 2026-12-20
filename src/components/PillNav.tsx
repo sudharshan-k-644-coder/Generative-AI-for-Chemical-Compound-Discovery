@@ -226,7 +226,7 @@ interface Engine {
   refresh: () => void;
 }
 
-export const PillNav: React.FC<PillNavProps> = ({
+const PillNavInner: React.FC<PillNavProps> = ({
   logo,
   logoAlt = 'Logo',
   logoHref = '#',
@@ -436,7 +436,7 @@ export const PillNav: React.FC<PillNavProps> = ({
       const index = glideIndex();
       const target = rects[index];
       const zeta = 1 - 0.55 * s.bounce;
-      const base = 520;
+      const base = 980;
       let busy = false;
 
       if (target && !state.waiting) {
@@ -447,7 +447,7 @@ export const PillNav: React.FC<PillNavProps> = ({
           state.x1 = t1;
           state.v0 = 0;
           state.v1 = 0;
-          state.pop = 0.9;
+          state.pop = 0.94;
         }
         if (reduce) {
           state.x0 = t0;
@@ -456,8 +456,8 @@ export const PillNav: React.FC<PillNavProps> = ({
           state.v1 = 0;
         } else {
           const direction = Math.sign((t0 + t1) / 2 - (state.x0 + state.x1) / 2);
-          const lead = base * (1 + 0.9 * s.stretch);
-          const trail = base * (1 - 0.5 * s.stretch);
+          const lead = base * (1 + 0.65 * s.stretch);
+          const trail = base * (1 - 0.35 * s.stretch);
           const k0 = direction < 0 ? lead : direction > 0 ? trail : base;
           const k1 = direction > 0 ? lead : direction < 0 ? trail : base;
           const steps = Math.ceil(dt / (1 / 240));
@@ -469,17 +469,24 @@ export const PillNav: React.FC<PillNavProps> = ({
             state.x1 += state.v1 * h;
           }
         }
-        state.alpha += (1 - state.alpha) * (reduce ? 1 : 1 - Math.exp(-dt / 0.06));
+        state.alpha += (1 - state.alpha) * (reduce ? 1 : 1 - Math.exp(-dt / 0.04));
         busy =
-          Math.abs(state.x0 - t0) > 0.05 ||
-          Math.abs(state.x1 - t1) > 0.05 ||
-          Math.abs(state.v0) > 0.5 ||
-          Math.abs(state.v1) > 0.5 ||
-          state.alpha < 0.999;
-        if (!busy) state.sliding = false;
+          Math.abs(state.x0 - t0) > 0.25 ||
+          Math.abs(state.x1 - t1) > 0.25 ||
+          Math.abs(state.v0) > 2 ||
+          Math.abs(state.v1) > 2 ||
+          state.alpha < 0.99;
+        if (!busy) {
+          state.x0 = t0;
+          state.x1 = t1;
+          state.v0 = 0;
+          state.v1 = 0;
+          state.alpha = 1;
+          state.sliding = false;
+        }
       } else {
-        state.alpha += (0 - state.alpha) * (reduce ? 1 : 1 - Math.exp(-dt / 0.07));
-        if (state.alpha > 0.002) busy = true;
+        state.alpha += (0 - state.alpha) * (reduce ? 1 : 1 - Math.exp(-dt / 0.05));
+        if (state.alpha > 0.01) busy = true;
         else state.alpha = 0;
       }
 
@@ -631,7 +638,7 @@ export const PillNav: React.FC<PillNavProps> = ({
 
   useEffect(() => {
     engineRef.current?.refresh();
-  });
+  }, [activeIndex, hoverEffect, indicator, bounce, stretch, size, items]);
 
   useLayoutEffect(() => {
     const root = rootRef.current;
@@ -993,4 +1000,5 @@ export const PillNav: React.FC<PillNavProps> = ({
   );
 };
 
+export const PillNav = React.memo(PillNavInner);
 export default PillNav;

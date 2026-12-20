@@ -71,8 +71,29 @@ interface ViewHistoryState {
 }
 
 const ALLOWED_TARGET_SET = new Set(TARGET_SUMMARIES.map((t) => t.target_id));
+const DARK_STAR_COLORS = ['#38BDF8', '#22D3EE', '#818CF8', '#F8FAFC'];
+const WIDE_HEADER_MEDIA = '(min-width: 1360px)';
+
+function useIsWideHeader(): boolean {
+  const [isWide, setIsWide] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return false;
+    return window.matchMedia(WIDE_HEADER_MEDIA).matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia(WIDE_HEADER_MEDIA);
+    const onChange = (e: MediaQueryListEvent) => setIsWide(e.matches);
+    setIsWide(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  return isWide;
+}
 
 export default function App() {
+  const isWideHeader = useIsWideHeader();
   const [consentLocalStorage, setConsentLocalStorage] = useState<boolean>(() => loadStorageConsent());
 
   const [initialHistoryLoad] = useState(() => loadHistoryEntries(loadStorageConsent()));
@@ -305,7 +326,7 @@ export default function App() {
       .catch(() => {});
   }, []);
 
-  const navigateTo = (nextShowLanding: boolean, nextTab: NavTab) => {
+  const navigateTo = useCallback((nextShowLanding: boolean, nextTab: NavTab) => {
     setNavState((prev) => {
       const curr = prev.history[prev.cursor];
       if (curr && curr.showLanding === nextShowLanding && curr.activeTab === nextTab) {
@@ -322,7 +343,7 @@ export default function App() {
       }
       return { history: nextHistory, cursor: nextCursor, returnedToLandingViaBack: false };
     });
-  };
+  }, []);
 
   const goBack = () => {
     setNavState((prev) => {
@@ -713,6 +734,21 @@ export default function App() {
     (item) => item.id === candidateFilter
   );
 
+  const handleNavItemClick = useCallback(
+    (item: PillNavItem) => {
+      if (item.id) navigateTo(false, item.id as NavTab);
+    },
+    [navigateTo]
+  );
+
+  const handleThemeItemClick = useCallback((item: PillNavItem) => {
+    if (item.id) setThemeMode(item.id as ThemeMode);
+  }, []);
+
+  const handleCandidateFilterClick = useCallback((item: PillNavItem) => {
+    if (item.id) setCandidateFilter(item.id as 'all' | 'pareto' | 'novel');
+  }, []);
+
   return (
     <MotionConfig reducedMotion="user">
       {showLanding ? (
@@ -735,23 +771,25 @@ export default function App() {
         {themeMode === 'dark' && (
           <div className="fixed inset-0 pointer-events-none z-0" aria-hidden="true">
             <Galaxy
-              density={1}
-              glowIntensity={0.3}
-              flareIntensity={1}
-              starSpeed={0.5}
-              mouseRepulsion
-              clickWarp
-              starColors={['#38BDF8', '#22D3EE', '#818CF8', '#F8FAFC']}
+              density={0.9}
+              glowIntensity={0.28}
+              flareIntensity={0.9}
+              starSpeed={0.35}
+              layers={3}
+              dpr={1}
+              mouseRepulsion={false}
+              clickWarp={false}
+              starColors={DARK_STAR_COLORS}
               transparent={true}
-              opacity={0.85}
+              opacity={0.8}
             />
           </div>
         )}
 
-        {/* Strict 3-Zone Top Bar Contract with Apple Translucent Chrome */}
+        {/* Strict Non-Overlapping Top Bar */}
         <header className="apple-chrome border-b hf-border sticky top-0 z-30">
-          <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-3 md:gap-4 lg:gap-6">
-            <div className="flex items-center gap-2 sm:gap-3 min-w-0 shrink-0">
+          <div className="max-w-[1440px] mx-auto px-4 sm:px-5 h-16 flex items-center justify-between gap-3 xl:gap-4">
+            <div className="flex items-center gap-2 sm:gap-2.5 flex-1 min-w-0">
               <div
                 className="inline-flex items-center rounded-lg border hf-border hf-surface-2 p-0.5 shrink-0"
                 role="group"
@@ -786,40 +824,38 @@ export default function App() {
                   navigateTo(true, activeTab);
                 }}
                 title="Return to ChemGen AI Home"
-                className="text-xs sm:text-sm xl:text-base font-display font-bold tracking-[-0.02em] leading-tight text-blue-700 dark:text-cyan-400 reading:text-amber-900 max-w-[140px] sm:max-w-[230px] xl:max-w-none truncate"
+                className="text-xs sm:text-sm 2xl:text-base font-display font-bold tracking-[-0.02em] leading-tight text-blue-700 dark:text-cyan-400 reading:text-amber-900 truncate min-w-0"
               >
                 Generative AI for Chemical Compound Discovery
               </a>
             </div>
 
-            <div className="hidden lg:flex flex-1 min-w-0 justify-center">
-              <PillNav
-                items={navItems}
-                activeIndex={activeNavIndex}
-                onItemClick={(item) => {
-                  if (item.id) navigateTo(false, item.id as NavTab);
-                }}
-                theme={themeMode}
-                layout="joined"
-                size="sm"
-                surface="solid"
-                itemStyle="plain"
-                hoverEffect="glide"
-                indicator="pill"
-                collapse="never"
-                intro={true}
-                className="pill-nav--nowrap"
-                ariaLabel="Workspace navigation"
-              />
-            </div>
+            {isWideHeader && (
+              <div className="flex items-center justify-center shrink-0">
+                <PillNav
+                  items={navItems}
+                  activeIndex={activeNavIndex}
+                  onItemClick={handleNavItemClick}
+                  theme={themeMode}
+                  layout="joined"
+                  size="sm"
+                  surface="solid"
+                  itemStyle="plain"
+                  hoverEffect="glide"
+                  indicator="pill"
+                  collapse="never"
+                  intro={false}
+                  className="pill-nav--nowrap pill-nav--compact"
+                  ariaLabel="Workspace navigation"
+                />
+              </div>
+            )}
 
             <div className="flex items-center shrink-0">
               <PillNav
                 items={themeItems}
                 activeIndex={activeThemeIndex}
-                onItemClick={(item) => {
-                  if (item.id) setThemeMode(item.id as ThemeMode);
-                }}
+                onItemClick={handleThemeItemClick}
                 theme={themeMode}
                 layout="joined"
                 size="sm"
@@ -829,35 +865,36 @@ export default function App() {
                 indicator="pill"
                 collapse="never"
                 intro={false}
+                className="pill-nav--nowrap pill-nav--compact"
                 ariaLabel="Color theme mode"
               />
             </div>
           </div>
         </header>
 
-      {/* Tablet / Split-Preview / Mobile Horizontal Nav Bar */}
-      <div className="lg:hidden relative z-20 hf-card border-b hf-border px-4 py-2 overflow-x-auto">
-        <div className="min-w-max mx-auto flex justify-center">
-          <PillNav
-            items={navItems}
-            activeIndex={activeNavIndex}
-            onItemClick={(item) => {
-              if (item.id) navigateTo(false, item.id as NavTab);
-            }}
-            theme={themeMode}
-            layout="joined"
-            size="sm"
-            surface="solid"
-            itemStyle="plain"
-            hoverEffect="glide"
-            indicator="pill"
-            collapse="never"
-            intro={false}
-            className="pill-nav--nowrap"
-            ariaLabel="Horizontal workspace navigation"
-          />
+      {/* Dedicated Second Row Navigation Below 1360px (prevents any overlap on laptops/tablets/mobile) */}
+      {!isWideHeader && (
+        <div className="relative z-20 hf-card border-b hf-border px-4 py-2 overflow-x-auto">
+          <div className="min-w-max mx-auto flex justify-center">
+            <PillNav
+              items={navItems}
+              activeIndex={activeNavIndex}
+              onItemClick={handleNavItemClick}
+              theme={themeMode}
+              layout="joined"
+              size="sm"
+              surface="solid"
+              itemStyle="plain"
+              hoverEffect="glide"
+              indicator="pill"
+              collapse="never"
+              intro={false}
+              className="pill-nav--nowrap pill-nav--compact"
+              ariaLabel="Horizontal workspace navigation"
+            />
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Main Content Container */}
       <main className="relative z-10 flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 pt-5 pb-8 space-y-5">
@@ -1348,9 +1385,7 @@ export default function App() {
                       <PillNav
                         items={candidateFilterItems}
                         activeIndex={activeCandidateFilterIndex}
-                        onItemClick={(item) => {
-                          if (item.id) setCandidateFilter(item.id as 'all' | 'pareto' | 'novel');
-                        }}
+                        onItemClick={handleCandidateFilterClick}
                         theme={themeMode}
                         layout="joined"
                         size="sm"

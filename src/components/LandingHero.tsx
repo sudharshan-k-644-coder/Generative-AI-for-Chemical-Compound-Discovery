@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 import { Galaxy } from './Galaxy';
 
+const LANDING_STAR_COLORS = ['#00D4FF', '#22D3EE', '#4ADE80', '#E2E8F0'];
+
 interface LandingHeroProps {
   onRunDiscovery: () => void;
   onStartNewDiscovery: () => void;
@@ -85,13 +87,15 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
       {/* Cosmic Space Starfield Layer */}
       <div className="fixed inset-0 pointer-events-none z-0" aria-hidden="true">
         <Galaxy
-          density={1.15}
+          density={0.95}
           glowIntensity={0.42}
-          flareIntensity={1.1}
-          starSpeed={0.35}
-          mouseRepulsion={true}
+          flareIntensity={1.0}
+          starSpeed={0.3}
+          layers={3}
+          dpr={1}
+          mouseRepulsion={false}
           clickWarp={false}
-          starColors={['#00D4FF', '#22D3EE', '#4ADE80', '#E2E8F0']}
+          starColors={LANDING_STAR_COLORS}
           transparent={true}
           opacity={0.92}
         />
@@ -119,7 +123,7 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
               </feMerge>
             </filter>
           </defs>
-          <g stroke="url(#cgMolRightGrad)" strokeWidth="2.4" filter="url(#cgNeonGlow)" opacity="0.9">
+          <g stroke="url(#cgMolRightGrad)" strokeWidth="2.4" opacity="0.9">
             {/* Hexagon 1 */}
             <polygon points="150,48 194,74 194,124 150,150 106,124 106,74" />
             {/* Hexagon 2 */}
@@ -138,7 +142,7 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
             <line x1="280" y1="316" x2="294" y2="364" />
           </g>
           {/* Glowing Atom Nodes */}
-          <g filter="url(#cgNeonGlow)">
+          <g>
             {[
               [150, 48, '#00D4FF'],
               [194, 74, '#00D4FF'],
@@ -307,7 +311,7 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
             <ellipse cx="720" cy="306" rx="340" ry="44" fill="url(#cgGroundGlow)" />
 
             {/* Rising Vapor Plumes Toward CTA Button */}
-            <g className="chemgen-vapor-rise" filter="url(#cgVaporBlur)">
+            <g className="chemgen-vapor-rise">
               <path
                 d="M686 92 C664 52, 628 32, 636 -18 C648 16, 684 22, 706 72 Z"
                 fill="url(#cgVaporLeft)"

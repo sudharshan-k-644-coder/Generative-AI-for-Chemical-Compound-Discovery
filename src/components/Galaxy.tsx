@@ -288,7 +288,7 @@ const finishShaderProgram = (
   return { program, uniforms };
 };
 
-export const Galaxy: React.FC<GalaxyProps> = ({
+const GalaxyInner: React.FC<GalaxyProps> = ({
   focal = [0.5, 0.5],
   rotation = [1.0, 0.0],
   starSpeed = 0.5,
@@ -563,7 +563,7 @@ export const Galaxy: React.FC<GalaxyProps> = ({
       const s = settingsRef.current;
       const width = Math.max(1, container.clientWidth);
       const height = Math.max(1, container.clientHeight);
-      const ratio = Math.min(s.dpr || window.devicePixelRatio || 1, 2);
+      const ratio = Math.min(s.dpr || window.devicePixelRatio || 1, 1.25);
       canvas.width = Math.max(1, Math.round(width * ratio));
       canvas.height = Math.max(1, Math.round(height * ratio));
       render();
@@ -662,7 +662,24 @@ export const Galaxy: React.FC<GalaxyProps> = ({
 
   useEffect(() => {
     wakeRef.current?.();
-  });
+  }, [
+    density,
+    glowIntensity,
+    flareIntensity,
+    starSpeed,
+    speed,
+    disableAnimation,
+    mouseInteraction,
+    mouseRepulsion,
+    repulsionStrength,
+    twinkleIntensity,
+    rotationSpeed,
+    lightMode,
+    transparent,
+    opacity,
+    dpr,
+    layers,
+  ]);
 
   return (
     <div
@@ -676,4 +693,5 @@ export const Galaxy: React.FC<GalaxyProps> = ({
   );
 };
 
+export const Galaxy = React.memo(GalaxyInner);
 export default Galaxy;

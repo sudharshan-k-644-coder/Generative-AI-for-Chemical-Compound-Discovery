@@ -114,7 +114,7 @@
     --app-text: #0F172A;
     --app-text-secondary: #475569;
     --app-text-muted: #64748B;
-    --app-chrome-bg: rgba(255, 255, 255, 0.82);
+    --app-chrome-bg: rgba(255, 255, 255, 0.94);
 
     /* SVG & Chart Tokens */
     --mol-bg: #FFFFFF;
@@ -132,7 +132,7 @@
     color-scheme: dark;
     --app-bg: #070B14;
     --app-canvas: linear-gradient(135deg, #070B14 0%, #0B1222 55%, #0D162B 100%);
-    --app-surface: rgba(15, 23, 42, 0.88);
+    --app-surface: rgba(15, 23, 42, 0.92);
     --app-surface-2: #162033;
     --app-surface-3: #1E293B;
     --app-border: #1E293B;
@@ -140,7 +140,7 @@
     --app-text: #F1F5F9;
     --app-text-secondary: #CBD5E1;
     --app-text-muted: #94A3B8;
-    --app-chrome-bg: rgba(11, 17, 32, 0.85);
+    --app-chrome-bg: rgba(11, 17, 32, 0.92);
 
     --mol-bg: #0F172A;
     --mol-grid-bg: #0B1220;
@@ -165,7 +165,7 @@
     --app-text: #2B2118;
     --app-text-secondary: #534435;
     --app-text-muted: #736250;
-    --app-chrome-bg: rgba(251, 246, 236, 0.88);
+    --app-chrome-bg: rgba(251, 246, 236, 0.95);
 
     --mol-bg: #FBF6EC;
     --mol-grid-bg: #F7F0E2;
@@ -221,19 +221,19 @@
     font-variant-numeric: tabular-nums;
   }
 
-  /* Instant response on pointer-down (never wait for click release) */
+  /* Instant response on pointer-down (lightweight GPU-friendly properties only) */
   button:not(:disabled):not(.pill-nav__item):not(.pill-nav__toggle):not(.pill-nav__row),
   [role="button"]:not([aria-disabled="true"]):not(.pill-nav__item):not(.pill-nav__toggle):not(.pill-nav__row) {
     touch-action: manipulation;
-    transition-property: transform, background-color, border-color, color, opacity, box-shadow;
-    transition-duration: 120ms;
+    transition-property: transform, background-color, border-color, color, opacity;
+    transition-duration: 80ms;
     transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
   }
 
   button:not(:disabled):not(.pill-nav__item):not(.pill-nav__toggle):not(.pill-nav__row):active,
   [role="button"]:not([aria-disabled="true"]):not(.pill-nav__item):not(.pill-nav__toggle):not(.pill-nav__row):active {
-    transform: scale(0.97);
-    transition-duration: 70ms;
+    transform: scale(0.98);
+    transition-duration: 50ms;
     transition-timing-function: ease-out;
   }
 }
@@ -350,11 +350,11 @@ html.reading .hf-topic-btn--active {
   box-shadow: 0 2px 10px rgba(146, 64, 14, 0.22);
 }
 
-/* Translucent chrome material with vibrancy */
+/* Translucent chrome material (lightweight blur for snappy scrolling & clicks) */
 .apple-chrome {
   background-color: var(--app-chrome-bg);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(8px) saturate(130%);
+  -webkit-backdrop-filter: blur(8px) saturate(130%);
 }
 
 /* Signature #06B6D4 Neon Cyan Outlined Run Discovery Button */
@@ -432,8 +432,19 @@ html.reading .run-discovery-btn {
 }
 
 .pill-nav--nowrap {
-  max-width: none;
+  max-width: 100%;
   flex-shrink: 0;
+}
+
+.pill-nav--compact {
+  --pn-x: 10px !important;
+  --pn-font: 12px !important;
+}
+
+.pill-nav--compact .pill-nav__item,
+.pill-nav--compact .pill-nav__ink-item {
+  padding: 0 10px;
+  font-size: 12px;
 }
 
 .pill-nav[data-collapsed] {
