@@ -676,6 +676,23 @@ export default function App() {
     e.target.value = '';
   };
 
+  const handleApplyCsvAndRun = () => {
+    const checked = validateCustomCsvInput(customCsvText);
+    if (!checked.ok) {
+      setCsvError(checked.error);
+      return;
+    }
+    const targetLabel = sanitizeTextInput(customTargetName, 120).trim() || 'Custom Target';
+    setCustomCsvText(checked.cleaned);
+    setCustomTargetName(targetLabel);
+    setUseCustomCsv(true);
+    setCsvModalOpen(false);
+    executeDiscovery(undefined, undefined, true, {
+      customCsv: checked.cleaned,
+      customTargetName: targetLabel,
+    });
+  };
+
   const openCsvModalFromButton = (el: HTMLElement) => {
     setCsvError(null);
     setCsvModalAnchor(el.getBoundingClientRect());
@@ -945,25 +962,30 @@ export default function App() {
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={(e) => openCsvModalFromButton(e.currentTarget)}
-                  className="hf-btn-emerald inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold rounded-lg shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Upload className="w-4 h-4" />
-                  <span>{useCustomCsv ? 'Update ChEMBL CSV File' : 'Upload ChEMBL CSV File'}</span>
-                </button>
-
-                {useCustomCsv && (
+              <div className="flex flex-col md:items-end gap-1.5 shrink-0">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
-                    onClick={() => setUseCustomCsv(false)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium hf-text hf-surface-3 border hf-border hover:opacity-85 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                    onClick={(e) => openCsvModalFromButton(e.currentTarget)}
+                    className="hf-btn-emerald inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold rounded-lg shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <span>Use Curated Target</span>
+                    <Upload className="w-4 h-4" />
+                    <span>{useCustomCsv ? 'Update ChEMBL CSV File' : 'Upload ChEMBL CSV File'}</span>
                   </button>
-                )}
+
+                  {useCustomCsv && (
+                    <button
+                      type="button"
+                      onClick={() => setUseCustomCsv(false)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium hf-text hf-surface-3 border hf-border hover:opacity-85 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <span>Use Curated Target</span>
+                    </button>
+                  )}
+                </div>
+                <p className="text-[11px] hf-text-muted md:text-right">
+                  Required: <span className="font-mono hf-text-secondary">canonical_smiles</span> &middot; Optional: <span className="font-mono hf-text-secondary">molecule_chembl_id</span>, <span className="font-mono hf-text-secondary">pchembl_value</span>
+                </p>
               </div>
             </section>
 
@@ -1836,9 +1858,60 @@ export default function App() {
         anchorRect={csvModalAnchor}
         onClose={() => setCsvModalOpen(false)}
         title="Upload ChEMBL CSV Dataset"
-        subtitle="Expected columns: canonical_smiles, molecule_chembl_id, pchembl_value"
+        subtitle="Header row + at least 1 compound row · Max 1.4 MB · Up to 250 rows"
+        footer={
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <span className="text-[11px] hf-text-muted">
+              {customCsvText.trim()
+                ? uploadedFileName
+                  ? `Ready: ${uploadedFileName}`
+                  : 'CSV data ready to run'
+                : 'Upload a .csv file or paste data above'}
+            </span>
+            <div className="flex items-center gap-2 ml-auto">
+              <button
+                type="button"
+                onClick={() => setCsvModalOpen(false)}
+                className="px-3.5 py-2 text-xs font-medium hf-text-secondary hf-surface-3 hover:opacity-85 rounded-lg cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!customCsvText.trim()}
+                onClick={handleApplyCsvAndRun}
+                className="hf-btn-emerald inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold disabled:opacity-50 rounded-lg cursor-pointer"
+              >
+                <span>Enter &amp; Run Discovery</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        }
       >
-        <div className="space-y-4">
+        <div className="space-y-3.5">
+          {/* Simple-English CSV Requirements Guide */}
+          <div className="hf-surface-2 border hf-border rounded-xl p-3 space-y-1.5">
+            <div className="flex items-center gap-2 text-xs font-semibold hf-text">
+              <FileText className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <span>What should be in your CSV file?</span>
+            </div>
+            <ul className="space-y-1 text-xs hf-text-secondary leading-relaxed">
+              <li>
+                <span className="font-mono font-semibold hf-text">canonical_smiles</span> (or <span className="font-mono hf-text">smiles</span>) — <strong className="hf-text">Required.</strong> The chemical structure code.
+              </li>
+              <li>
+                <span className="font-mono font-semibold hf-text">molecule_chembl_id</span> (or <span className="font-mono hf-text">id</span>) — <em>Optional.</em> The compound name or ID.
+              </li>
+              <li>
+                <span className="font-mono font-semibold hf-text">pchembl_value</span> (or <span className="font-mono hf-text">pic50</span>) — <em>Optional.</em> A potency number from 0 to 15 (uses <span className="font-mono">7.0</span> if blank).
+              </li>
+            </ul>
+            <p className="text-[11px] hf-text-muted pt-1 border-t hf-border-subtle">
+              Keep it as a <strong>.csv</strong> file under <strong>1.4 MB</strong> and up to <strong>250 rows</strong>. Any extra columns are safely ignored.
+            </p>
+          </div>
+
           {csvError && (
             <div className="p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded-lg text-xs text-rose-800 dark:text-rose-200 flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400" />
@@ -1859,14 +1932,14 @@ export default function App() {
               const file = e.dataTransfer.files?.[0];
               if (file) loadCsvFile(file);
             }}
-            className={`flex flex-col items-center justify-center gap-2 p-5 border-2 border-dashed rounded-xl cursor-pointer transition-[background-color,border-color] duration-150 ${
+            className={`flex flex-col items-center justify-center gap-1.5 p-4 border-2 border-dashed rounded-xl cursor-pointer transition-[background-color,border-color] duration-150 ${
               isDraggingCsv
                 ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 reading:bg-emerald-100/70'
                 : 'border-emerald-300 dark:border-emerald-700 bg-emerald-50/40 dark:bg-emerald-950/25 reading:bg-emerald-100/40 hover:bg-emerald-50/80 dark:hover:bg-emerald-950/45'
             }`}
           >
-            <div className="w-10 h-10 rounded-full bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 flex items-center justify-center">
-              <Upload className="w-5 h-5" />
+            <div className="w-9 h-9 rounded-full bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 flex items-center justify-center">
+              <Upload className="w-4 h-4" />
             </div>
             <div className="text-center">
               <div className="text-xs font-semibold hf-text">
@@ -1875,13 +1948,15 @@ export default function App() {
                   : 'Click to browse or drop your ChEMBL .CSV file here'}
               </div>
               <div className="text-[11px] hf-text-muted mt-0.5">
-                Supports standard ChEMBL bioactivity exports with SMILES &amp; pChEMBL values (up to 1.4 MB)
+                {uploadedFileName
+                  ? 'Click "Enter & Run Discovery" below to start'
+                  : 'Supports standard ChEMBL bioactivity exports (up to 1.4 MB)'}
               </div>
             </div>
             <input type="file" accept=".csv,text/csv" onChange={handleCsvUploadFile} className="hidden" />
           </label>
 
-          <div className="space-y-1.5">
+          <div className="space-y-1">
             <label htmlFor="custom-target-name" className="text-xs font-medium hf-text-secondary">Target Name</label>
             <input
               id="custom-target-name"
@@ -1889,12 +1964,18 @@ export default function App() {
               maxLength={120}
               value={customTargetName}
               onChange={(e) => setCustomTargetName(e.target.value.replace(/[\x00-\x1F\x7F]/g, ''))}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && customCsvText.trim()) {
+                  e.preventDefault();
+                  handleApplyCsvAndRun();
+                }
+              }}
               placeholder="Custom Target Name"
               className="w-full px-3 py-2 text-xs hf-surface-2 border hf-border hf-text rounded-lg focus:outline-none focus:border-cyan-500"
             />
           </div>
 
-          <div className="space-y-1.5">
+          <div className="space-y-1">
             <div className="flex items-center justify-between">
               <label htmlFor="custom-csv-textarea" className="text-xs font-medium hf-text-secondary">
                 CSV Preview / Direct Edit
@@ -1921,43 +2002,10 @@ export default function App() {
                 setCsvError(null);
                 setCustomCsvText(e.target.value);
               }}
-              rows={6}
+              rows={4}
               placeholder={'molecule_chembl_id,canonical_smiles,pchembl_value,standard_type\nCHEMBL_ID,SMILES_STRING,7.50,IC50'}
-              className="w-full p-3 text-xs font-mono hf-surface-2 border hf-border hf-text rounded-lg focus:outline-none focus:border-cyan-500"
+              className="w-full p-2.5 text-xs font-mono hf-surface-2 border hf-border hf-text rounded-lg focus:outline-none focus:border-cyan-500"
             />
-          </div>
-
-          <div className="flex items-center justify-end gap-2 pt-2 border-t hf-border-subtle">
-            <button
-              type="button"
-              onClick={() => setCsvModalOpen(false)}
-              className="px-3.5 py-2 text-xs font-medium hf-text-secondary hf-surface-3 hover:opacity-85 rounded-lg"
-            >
-              Cancel
-            </button>
-              <button
-                type="button"
-                disabled={!customCsvText.trim()}
-                onClick={() => {
-                  const checked = validateCustomCsvInput(customCsvText);
-                  if (!checked.ok) {
-                    setCsvError(checked.error);
-                    return;
-                  }
-                  const targetLabel = sanitizeTextInput(customTargetName, 120).trim() || 'Custom Target';
-                  setCustomCsvText(checked.cleaned);
-                  setCustomTargetName(targetLabel);
-                  setUseCustomCsv(true);
-                  setCsvModalOpen(false);
-                  executeDiscovery(undefined, undefined, true, {
-                    customCsv: checked.cleaned,
-                    customTargetName: targetLabel,
-                  });
-                }}
-                className="hf-btn-emerald px-4 py-2 text-xs font-semibold disabled:opacity-50 rounded-lg cursor-pointer"
-              >
-                Apply CSV &amp; Run Discovery
-              </button>
           </div>
         </div>
       </OriginModal>
