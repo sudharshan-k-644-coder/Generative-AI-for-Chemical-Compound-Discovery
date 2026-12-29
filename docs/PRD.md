@@ -34,7 +34,7 @@ Every top candidate is then double-checked through two built-in validation tools
 
 ### A. Discovery Tab (Generate & Optimize Molecules)
 - **Built-In Protein Targets:** Ready-to-run profiles for `EGFR`, `BRAF_V600E`, `SARS_COV2_MPRO`, `JAK2`, and `CDK2`.
-- **Upload ChEMBL CSV File:** Upload your own CSV file (`canonical_smiles`, `molecule_chembl_id`, `pchembl_value`) to discover compounds tailored to your own target.
+- **Upload ChEMBL CSV File:** Upload your own `.csv` file (up to **1.4 MB**, max **250 rows**) with a plain-English column guide shown right beneath the button and inside the upload popup (`canonical_smiles` or `smiles` required; `molecule_chembl_id`/`id` and `pchembl_value`/`pic50` optional, defaulting to `7.0` if blank; extra columns are safely ignored). Once uploaded, click the always-visible **Enter & Run Discovery** button at the bottom of the popup (or press `Enter` in Target Name) to start discovery on your dataset.
 - **4-Objective Sliders & Presets:** Choose quick presets (*Balanced*, *Potency First*, *Easy Synthesis*, *Novel IP*) or adjust the importance weight of Binding, Synthetic Accessibility, ADMET, and Patent Novelty.
 - **Run Discovery Button:** Generates a batch of molecules over multiple reinforcement-learning epochs, filters out unsafe structures, and ranks the best hits.
 - **Molecule Inspector & Dossier:** View a clean 2D chemical structure drawing, 4-axis radar chart, Lipinski/Veber oral drug-likeness rules, toxicity flags (hERG & liver toxicity), and nearest patent comparison.
@@ -49,10 +49,13 @@ Every top candidate is then double-checked through two built-in validation tools
 - Displays optimization progress across training epochs, objective score distributions, and a scatter chart comparing binding strength vs. synthetic ease and patent novelty.
 
 ### D. Deep Research Tab (Literature & Patent Assistant)
-- Connects to Google Gemini Deep Research on the backend to search scientific papers and patent records for a selected target or candidate molecule, complete with clickable citations.
+- Connects to Google Gemini Deep Research on the backend to search scientific papers and patent records for a selected target or candidate molecule, displaying clean research summaries with clickable citations (and automatic retry on temporary service busy errors). Internal step logs and model/quota notices are hidden from the interface.
 
 ### E. Recent Tab (Saved History)
-- Automatically stores recent discovery runs and deep research sessions in your browser (can be turned on/off or cleared anytime under **Privacy, Local Storage & AI Notice**).
+- Automatically stores discovery runs and deep research sessions privately in the user's browser (`localStorage` only — no shared database or account).
+- **New Visitors Start Empty:** First-time users begin with an empty Recent search history until they run a discovery, upload a CSV, or submit a Deep Research query.
+- **Returning via Back Button:** When a user returns to the 1st (landing) page using the **Back** button and clicks **Let's Run Discovery**, a popup lets them choose **New Discovery** (start fresh) or **Continue Discovery** (open their saved data on the Recent tab).
+- Users can turn saving on/off or delete all saved data via an inline **Clear my data** confirmation in the Recent tab or **Privacy, Local Storage & AI Notice**.
 
 ---
 

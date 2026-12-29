@@ -22,11 +22,16 @@
   - Automatically blocks controlled substances and acute toxins and records them in the Safety Exclusion Log.
 - [x] **Custom Data & Exports**
   - [x] Upload custom ChEMBL bioactivity CSV files via drag-and-drop or text editor.
+  - [x] Plain-English CSV column guide shown both beneath the **Upload ChEMBL CSV File** button and inside the upload popup (`canonical_smiles`/`smiles` required; `molecule_chembl_id`/`id` and `pchembl_value`/`pic50` optional).
+  - [x] Viewport-safe scrollable upload popup (`OriginModal`) with a permanently visible pinned **Enter & Run Discovery** button (plus `Enter` key submit in Target Name).
   - [x] Export discovery reports as PDF (with 2D molecule drawings), CSV, and SDF (V2000).
-- [x] **Workspace UX & Themes**
-  - [x] Horizontal navigation tabs (`Discovery`, `Validation`, `Evaluation`, `Deep Research`, `Recent`).
-  - [x] Light, Dark (with interactive Galaxy animation), and Reading themes.
-  - [x] Deep Research tab powered by server-side Gemini Deep Research + local browser history storage controls.
+- [x] **Workspace UX, Themes & Performance**
+  - [x] Non-overlapping horizontal navigation tabs (`Discovery`, `Validation`, `Evaluation`, `Deep Research`, `Recent`): single compact row at `≥ 1360px` and dedicated second row below `1360px`.
+  - [x] Faster, smoother button and tab interactions (memoized `PillNav` and `Galaxy`, dependency-guarded layout measurements, snappier pill springs, lighter sticky header blur, removed animated SVG blur filters).
+  - [x] Light, Dark (with interactive Galaxy animation), and Reading themes using hex color overrides (zero `oklch()` in built CSS for older Chrome compatibility).
+  - [x] Deep Research tab powered by server-side Gemini Deep Research with clean output (Search Steps and internal quota/model notices removed) and automatic retry on transient `503` errors.
+  - [x] `localStorage`-only persistence starting empty for new visitors, plus inline **Clear my data** confirmation.
+  - [x] Back-navigation **New Discovery** vs. **Continue Discovery** choice popup on the landing page (triggered strictly when returning via the **Back** button).
   - [x] Login/account barrier removed for instant access.
 - [x] **Security Hardening**
   - Server-side API key protection, rate limiting, strict CORS, security headers, CSV/input sanitization, and blocked internal file paths.

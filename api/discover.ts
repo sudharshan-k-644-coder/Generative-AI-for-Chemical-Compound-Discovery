@@ -1,6 +1,6 @@
-import { runDiscoveryPipeline } from '../src/engine/discoveryEngine';
-import type { VercelApiRequest, VercelApiResponse } from './_shared';
-import { applyCorsAndPreflight, readJsonBody, sanitizeText, sendJson } from './_shared';
+import { runDiscoveryPipeline } from '../src/engine/discoveryEngine.js';
+import type { VercelApiRequest, VercelApiResponse } from './_shared.js';
+import { applyCorsAndPreflight, readJsonBody, sanitizeText, sendJson } from './_shared.js';
 
 const ALLOWED_TARGET_IDS = new Set(['EGFR', 'BRAF_V600E', 'SARS_COV2_MPRO', 'JAK2', 'CDK2']);
 const MAX_CSV_CHARS = 1_500_000;

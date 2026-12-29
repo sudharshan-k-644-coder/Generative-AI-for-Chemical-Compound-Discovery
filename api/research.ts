@@ -1,46 +1,37 @@
-import { ThinkingLevel } from '@google/genai';
-import type { VercelApiRequest, VercelApiResponse } from './_shared';
+import type { VercelApiRequest, VercelApiResponse } from './_shared.js';
 import {
   applyCorsAndPreflight,
-  createGeminiClient,
   readJsonBody,
-  sanitizeHttpUrl,
   sanitizePromptText,
-  sanitizeText,
   sendJson,
-} from './_shared';
+} from './_shared.js';
+import {
+  createGeminiClient,
+  extractInteractionResult,
+  RESEARCH_SYSTEM_INSTRUCTION,
+} from './_gemini.js';
 
 export const config = {
   maxDuration: 60,
 };
 
-const RESEARCH_SYSTEM_INSTRUCTION = [
-  'You are a medicinal chemistry and chemical patent research assistant.',
-  'Always write in clear, simple, easy-to-understand English so both students and scientists can follow easily.',
-  'Organize your answer cleanly using Markdown with these sections:',
-  '## Quick Plain-English Summary (3-4 short bullet points)',
-  '## Key Findings & Comparison (include a clean Markdown table comparing compounds, properties, or synthesis options when relevant)',
-  '## Benefits vs. Risks (clear comparison of helpful properties vs. safety, toxicity, or patent risks)',
-  '## Recommended Next Steps (practical next lab or verification checks)',
-].join('\n');
-
 export default async function handler(req: VercelApiRequest, res: VercelApiResponse) {
-  if (applyCorsAndPreflight(req, res)) return;
-  if (req.method !== 'POST') {
-    sendJson(res, 405, { error: 'Method not allowed. Use POST.' });
-    return;
-  }
-
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    sendJson(res, 400, {
-      error:
-        'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in Vercel Environment Variables and redeploy.',
-    });
-    return;
-  }
-
   try {
+    if (applyCorsAndPreflight(req, res)) return;
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { error: 'Method not allowed. Use POST.' });
+      return;
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      sendJson(res, 400, {
+        error:
+          'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in Vercel Environment Variables and redeploy.',
+      });
+      return;
+    }
+
     const body = await readJsonBody(req);
     const prompt = sanitizePromptText(body.prompt, 4000);
     const mode = body.mode === 'deep' ? 'deep' : 'fast';
@@ -51,25 +42,25 @@ export default async function handler(req: VercelApiRequest, res: VercelApiRespo
     }
 
     const ai = createGeminiClient(apiKey);
+    const deepAi = createGeminiClient(apiKey, 'v1beta');
 
-    const runStandardGeminiSynthesis = async () => {
+    const runStandardGeminiSynthesis = async (): Promise<boolean> => {
       const candidates = ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'] as const;
       let lastErr: unknown = null;
 
       for (const model of candidates) {
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
-            const response = await ai.models.generateContent({
+            const interaction = await ai.interactions.create({
               model,
-              contents: prompt,
-              config: {
-                systemInstruction: RESEARCH_SYSTEM_INSTRUCTION,
-                ...(model === 'gemini-4-hydrogen'
-                  ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-                  : {}),
-              },
+              input: prompt,
+              system_instruction: RESEARCH_SYSTEM_INSTRUCTION,
+              ...(model === 'gemini-4-hydrogen'
+                ? { generation_config: { thinking_level: 'low' as const } }
+                : {}),
+              store: false,
             });
-            const fullOutput = (response.text || '').trim();
+            const { fullOutput, citations, images } = extractInteractionResult(interaction);
             if (!fullOutput) break;
 
             sendJson(res, 200, {
@@ -78,8 +69,8 @@ export default async function handler(req: VercelApiRequest, res: VercelApiRespo
               status: 'completed',
               timeline: [],
               fullOutput,
-              citations: [],
-              images: [],
+              citations,
+              images,
             });
             return true;
           } catch (err) {
@@ -88,7 +79,8 @@ export default async function handler(req: VercelApiRequest, res: VercelApiRespo
             if (msg.includes('API_KEY_INVALID') || msg.includes('API key not valid')) {
               throw err;
             }
-            const isTransient = msg.includes('503') || msg.includes('UNAVAILABLE') || msg.includes('high demand');
+            const isTransient =
+              msg.includes('503') || msg.includes('UNAVAILABLE') || msg.includes('high demand');
             if (isTransient && attempt === 0) {
               await new Promise((resolve) => setTimeout(resolve, 1200));
               continue;
@@ -103,39 +95,19 @@ export default async function handler(req: VercelApiRequest, res: VercelApiRespo
 
     if (mode === 'fast') {
       try {
-        const response = await ai.models.generateContent({
+        const interaction = await ai.interactions.create({
           model: 'gemini-4-hydrogen',
-          contents: prompt,
-          config: {
-            systemInstruction: RESEARCH_SYSTEM_INSTRUCTION,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            tools: [{ googleSearch: {} }],
-          },
+          input: prompt,
+          system_instruction: RESEARCH_SYSTEM_INSTRUCTION,
+          generation_config: { thinking_level: 'low' as const },
+          tools: [{ type: 'google_search' }],
+          store: false,
         });
 
-        const fullOutput = (response.text || '').trim();
-        const candidate0 = (response.candidates?.[0] || {}) as {
-          groundingMetadata?: {
-            webSearchQueries?: unknown[];
-            groundingChunks?: Array<{ web?: { uri?: unknown; title?: unknown } }>;
-          };
-        };
-        const meta = candidate0.groundingMetadata;
-        const chunks = Array.isArray(meta?.groundingChunks) ? meta.groundingChunks : [];
-
-        const citationsMap = new Map<string, { title: string; url: string }>();
-        for (const chunk of chunks) {
-          const safeUrl = sanitizeHttpUrl(chunk?.web?.uri);
-          if (safeUrl) {
-            const title =
-              typeof chunk?.web?.title === 'string'
-                ? sanitizeText(chunk.web.title, 200) || safeUrl
-                : safeUrl;
-            citationsMap.set(safeUrl, { title, url: safeUrl });
-          }
+        const { fullOutput, citations, images } = extractInteractionResult(interaction);
+        if (!fullOutput) {
+          throw new Error('Empty grounded search response.');
         }
-
-        const citations = Array.from(citationsMap.values());
 
         sendJson(res, 200, {
           mode: 'fast',
@@ -144,7 +116,7 @@ export default async function handler(req: VercelApiRequest, res: VercelApiRespo
           timeline: [],
           fullOutput,
           citations,
-          images: [],
+          images,
         });
         return;
       } catch (searchErr) {
@@ -152,14 +124,17 @@ export default async function handler(req: VercelApiRequest, res: VercelApiRespo
         if (msg.includes('API_KEY_INVALID') || msg.includes('API key not valid')) {
           throw searchErr;
         }
-        await runStandardGeminiSynthesis();
+        const ok = await runStandardGeminiSynthesis();
+        if (!ok) {
+          sendJson(res, 502, { error: 'Received an empty response from Gemini. Please try again.' });
+        }
         return;
       }
     }
 
     const steeredPrompt = `${prompt}\n\nFormatting guidelines:\n${RESEARCH_SYSTEM_INSTRUCTION}`;
     try {
-      const interaction = await ai.interactions.create({
+      const interaction = await deepAi.interactions.create({
         input: steeredPrompt,
         agent: 'deep-research-preview-04-2026',
         background: true,
@@ -180,7 +155,10 @@ export default async function handler(req: VercelApiRequest, res: VercelApiRespo
       if (msg.includes('API_KEY_INVALID') || msg.includes('API key not valid')) {
         throw deepErr;
       }
-      await runStandardGeminiSynthesis();
+      const ok = await runStandardGeminiSynthesis();
+      if (!ok) {
+        sendJson(res, 502, { error: 'Received an empty response from Gemini. Please try again.' });
+      }
     }
   } catch (err: unknown) {
     const rawMessage = err instanceof Error ? err.message : String(err);

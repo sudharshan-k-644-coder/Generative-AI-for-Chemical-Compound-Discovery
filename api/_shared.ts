@@ -1,5 +1,4 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { GoogleGenAI } from '@google/genai';
 
 export interface VercelApiRequest extends IncomingMessage {
   body?: unknown;
@@ -39,6 +38,7 @@ export function sanitizeHttpUrl(raw: unknown): string | null {
 }
 
 export function sendJson(res: VercelApiResponse, statusCode: number, data: unknown): void {
+  if (res.writableEnded || res.headersSent) return;
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -59,16 +59,24 @@ export async function readJsonBody(req: VercelApiRequest): Promise<Record<string
       return {};
     }
   }
+  if (req.readableEnded) return {};
 
   const chunks: Buffer[] = [];
   let total = 0;
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
-    total += buf.length;
-    if (total > 2 * 1024 * 1024) {
-      throw new Error('Request body exceeds 2 MB limit.');
+  try {
+    for await (const chunk of req) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+      total += buf.length;
+      if (total > 2 * 1024 * 1024) {
+        throw new Error('Request body exceeds 2 MB limit.');
+      }
+      chunks.push(buf);
     }
-    chunks.push(buf);
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('2 MB')) {
+      throw err;
+    }
+    return {};
   }
   if (chunks.length === 0) return {};
   try {
@@ -104,20 +112,11 @@ export function applyCorsAndPreflight(req: VercelApiRequest, res: VercelApiRespo
     }
   }
   if (req.method === 'OPTIONS') {
-    res.statusCode = 204;
-    res.end();
+    if (!res.writableEnded && !res.headersSent) {
+      res.statusCode = 204;
+      res.end();
+    }
     return true;
   }
   return false;
-}
-
-export function createGeminiClient(apiKey: string): GoogleGenAI {
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
 }

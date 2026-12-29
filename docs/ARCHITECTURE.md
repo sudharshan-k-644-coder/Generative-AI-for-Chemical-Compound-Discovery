@@ -48,20 +48,24 @@ The application has three main parts working together:
 ## 2. Folder & File Guide
 
 ### Frontend (`src/`)
-- `src/App.tsx`: Main workspace controller, top bar navigation, Discovery tab, custom ChEMBL CSV upload modal, candidate inspector, and footer privacy controls.
+- `src/App.tsx`: Main workspace controller, responsive non-overlapping header (`1360px` breakpoint via `useIsWideHeader`), Discovery tab, custom ChEMBL CSV upload modal with plain-English guide & pinned **Enter & Run Discovery** button, candidate inspector, and footer privacy controls.
+- `src/components/LandingHero.tsx`: First-page hero view with lightweight WebGL2 backdrop and **New Discovery / Continue Discovery** dialog triggered strictly when returning via the **Back** button.
+- `src/components/OriginModal.tsx`: Origin-anchored modal constrained to `max-h-[88vh]` with a scrollable body and optional sticky `footer` so action buttons remain visible on every screen height.
 - `src/components/ValidationView.tsx`: Docking energy breakdown, protein pocket residue contacts, and step-by-step retrosynthesis route cards.
 - `src/components/EvaluationView.tsx`: Model quality metrics (validity, uniqueness, diversity, novelty) and training charts.
-- `src/components/ResearchPanel.tsx`: Deep Research prompt runner and citation viewer.
-- `src/components/RecentHistoryPanel.tsx`: Saved discovery and research runs stored locally in the browser.
+- `src/components/ResearchPanel.tsx`: Deep Research prompt runner and citation viewer (clean output without internal search-step logs or quota notices).
+- `src/components/RecentHistoryPanel.tsx`: Saved discovery and research runs stored privately in browser `localStorage` (starts empty for new users; includes inline **Clear my data** confirmation).
 - `src/components/MoleculeSvg.tsx`: Draws clean 2D chemical structure diagrams directly from SMILES strings.
-- `src/components/Galaxy.tsx`: Interactive starfield animation shown **only** in Dark mode.
-- `src/components/PillNav.tsx`: Horizontal navigation tabs and theme switcher.
+- `src/components/Galaxy.tsx`: Memoized WebGL2 starfield animation (`dpr` capped for smooth frame rates) shown on the landing page and Dark mode.
+- `src/components/PillNav.tsx`: Memoized horizontal navigation tabs and theme switcher with fast spring transitions and dependency-guarded layout measurement.
+- `src/engine/discoveryEngine.ts`: Client/serverless TypeScript discovery engine and `parseCustomChemblCsv` parser (`canonical_smiles`/`smiles` required, optional `molecule_chembl_id`/`id` and `pchembl_value`/`pic50`, max 250 rows).
+- `src/utils/localStorageStore.ts`: Browser-only `localStorage` persistence, consent toggle, CSV validation (`MAX_CLIENT_CSV_BYTES = 1.4 MB`), and input sanitization.
 - `src/utils/pdfExporter.ts`: Builds multi-page A4 landscape PDF discovery reports with vector 2D structures.
 
-### Backend (`server.ts`)
+### Backend (`server.ts` & `api/`)
 - `GET /api/targets`: Returns the 5 built-in protein targets (`EGFR`, `BRAF_V600E`, `SARS_COV2_MPRO`, `JAK2`, `CDK2`).
-- `POST /api/discover`: Validates target/CSV inputs and runs `python3 -m python_pipeline.app --action run`.
-- `POST /api/research` & `GET /api/research/:id`: Starts and polls Gemini Deep Research jobs without exposing API keys to the browser.
+- `POST /api/discover`: Validates target/CSV inputs and runs compound discovery (`python3 -m python_pipeline.app --action run` on Node server, or serverless `api/discover.ts`).
+- `POST /api/research` & `GET /api/research/:id`: Starts and polls Gemini Deep Research jobs without exposing API keys to the browser, with automatic retry on transient `503`/`UNAVAILABLE` errors and empty internal `timeline`.
 
 ### Python Chemistry Pipeline (`python_pipeline/`)
 - `app.py`: Entry point that receives settings JSON from `server.ts` and returns ranked candidates, validation data, evaluation stats, and CSV/SDF exports.

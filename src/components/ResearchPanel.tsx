@@ -223,9 +223,12 @@ export const ResearchPanel: React.FC<ResearchPanelProps> = ({
           data = null;
         }
         if (!res.ok || !data) {
+          const isInvocationCrash = rawText.includes('FUNCTION_INVOCATION_FAILED');
           const msg =
             data?.error ||
-            `Research status check failed (HTTP ${res.status}). Check your GEMINI_API_KEY configuration and redeploy.`;
+            (isInvocationCrash
+              ? `The deployed API route crashed before replying (HTTP ${res.status}). Redeploy the latest code and verify server environment variables.`
+              : `Research status check failed (HTTP ${res.status}). Check your GEMINI_API_KEY configuration and redeploy.`);
           setErrorMsg(msg);
           setIsRunning(false);
           setStatus('failed');
@@ -356,9 +359,12 @@ export const ResearchPanel: React.FC<ResearchPanelProps> = ({
         }
 
         if (!res.ok || !data) {
+          const isInvocationCrash = rawText.includes('FUNCTION_INVOCATION_FAILED');
           const msg =
             [data?.error, data?.hint].filter(Boolean).join(' ') ||
-            `Deep Research API returned HTTP ${res.status}. Ensure GEMINI_API_KEY is added to Environment Variables and the API routes are deployed.`;
+            (isInvocationCrash
+              ? `The deployed Deep Research API route crashed before replying (HTTP ${res.status}). Redeploy the latest code and confirm GEMINI_API_KEY is set in Environment Variables.`
+              : `Deep Research API returned HTTP ${res.status}. Ensure GEMINI_API_KEY is added to Environment Variables and the API routes are deployed.`);
           setErrorMsg(msg);
           setIsRunning(false);
           setStatus('failed');

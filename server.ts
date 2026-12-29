@@ -5,7 +5,7 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { spawn } from 'child_process';
-import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -405,15 +405,94 @@ const RESEARCH_SYSTEM_INSTRUCTION = [
   '## Recommended Next Steps (practical next lab or verification checks)',
 ].join('\n');
 
-function createGeminiClient(apiKey: string): GoogleGenAI {
+function createGeminiClient(apiKey: string, apiVersion?: 'v1' | 'v1beta'): GoogleGenAI {
   return new GoogleGenAI({
     apiKey,
+    ...(apiVersion ? { apiVersion } : {}),
     httpOptions: {
       headers: {
         'User-Agent': 'aistudio-build',
       },
     },
   });
+}
+
+function extractInteractionResult(interaction: unknown): {
+  fullOutput: string;
+  citations: Array<{ title: string; url: string }>;
+  images: Array<{ mimeType: string; data: string }>;
+} {
+  const rec = (interaction && typeof interaction === 'object' ? interaction : {}) as {
+    output_text?: unknown;
+    steps?: unknown[];
+  };
+  const steps = Array.isArray(rec.steps) ? (rec.steps as Array<Record<string, unknown>>) : [];
+
+  let collectedText = '';
+  const citationsMap = new Map<string, { title: string; url: string }>();
+  const images: Array<{ mimeType: string; data: string }> = [];
+
+  for (const step of steps) {
+    const stepType = String(step?.type || '');
+    if (stepType === 'google_search_result') {
+      const resultItems = Array.isArray(step.result) ? step.result : [];
+      for (const item of resultItems) {
+        if (item && typeof item === 'object') {
+          const itemRec = item as Record<string, unknown>;
+          const safeUrl = sanitizeHttpUrl(itemRec.url);
+          if (safeUrl) {
+            const title =
+              typeof itemRec.title === 'string'
+                ? sanitizeText(itemRec.title, 200) || safeUrl
+                : safeUrl;
+            citationsMap.set(safeUrl, { title, url: safeUrl });
+          }
+        }
+      }
+    } else if (stepType === 'model_output') {
+      const contentArr = Array.isArray(step.content) ? step.content : [];
+      for (const part of contentArr) {
+        if (!part || typeof part !== 'object') continue;
+        const p = part as Record<string, unknown>;
+        if (p.type === 'text' && typeof p.text === 'string') {
+          collectedText += p.text;
+          const annotations = Array.isArray(p.annotations) ? p.annotations : [];
+          for (const ann of annotations) {
+            if (!ann || typeof ann !== 'object') continue;
+            const annRec = ann as Record<string, unknown>;
+            if (annRec.type === 'url_citation') {
+              const safeUrl = sanitizeHttpUrl(annRec.url);
+              if (safeUrl && !citationsMap.has(safeUrl)) {
+                const title =
+                  typeof annRec.title === 'string'
+                    ? sanitizeText(annRec.title, 200) || safeUrl
+                    : safeUrl;
+                citationsMap.set(safeUrl, { title, url: safeUrl });
+              }
+            }
+          }
+        } else if (
+          p.type === 'image' &&
+          typeof p.data === 'string' &&
+          typeof p.mime_type === 'string' &&
+          SAFE_IMAGE_MIME_RE.test(p.mime_type) &&
+          images.length < 6
+        ) {
+          images.push({
+            mimeType: p.mime_type,
+            data: p.data,
+          });
+        }
+      }
+    }
+  }
+
+  const outputText = typeof rec.output_text === 'string' ? rec.output_text.trim() : '';
+  return {
+    fullOutput: outputText || collectedText.trim(),
+    citations: Array.from(citationsMap.values()),
+    images,
+  };
 }
 
 app.post('/api/research', researchLimiter, async (req, res) => {
@@ -437,25 +516,25 @@ app.post('/api/research', researchLimiter, async (req, res) => {
 
   try {
     const ai = createGeminiClient(apiKey);
+    const deepAi = createGeminiClient(apiKey, 'v1beta');
 
-    const runStandardGeminiSynthesis = async () => {
+    const runStandardGeminiSynthesis = async (): Promise<boolean> => {
       const candidates = ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'] as const;
       let lastErr: unknown = null;
 
       for (const model of candidates) {
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
-            const response = await ai.models.generateContent({
+            const interaction = await ai.interactions.create({
               model,
-              contents: prompt,
-              config: {
-                systemInstruction: RESEARCH_SYSTEM_INSTRUCTION,
-                ...(model === 'gemini-4-hydrogen'
-                  ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-                  : {}),
-              },
+              input: prompt,
+              system_instruction: RESEARCH_SYSTEM_INSTRUCTION,
+              ...(model === 'gemini-4-hydrogen'
+                ? { generation_config: { thinking_level: 'low' as const } }
+                : {}),
+              store: false,
             });
-            const fullOutput = (response.text ?? '').trim();
+            const { fullOutput, citations, images } = extractInteractionResult(interaction);
             if (!fullOutput) break;
 
             res.json({
@@ -464,8 +543,8 @@ app.post('/api/research', researchLimiter, async (req, res) => {
               status: 'completed',
               timeline: [],
               fullOutput,
-              citations: [],
-              images: [],
+              citations,
+              images,
             });
             return true;
           } catch (err) {
@@ -489,37 +568,19 @@ app.post('/api/research', researchLimiter, async (req, res) => {
 
     if (mode === 'fast') {
       try {
-        const response = await ai.models.generateContent({
+        const interaction = await ai.interactions.create({
           model: 'gemini-4-hydrogen',
-          contents: prompt,
-          config: {
-            systemInstruction: RESEARCH_SYSTEM_INSTRUCTION,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            tools: [{ googleSearch: {} }],
-          },
+          input: prompt,
+          system_instruction: RESEARCH_SYSTEM_INSTRUCTION,
+          generation_config: { thinking_level: 'low' as const },
+          tools: [{ type: 'google_search' }],
+          store: false,
         });
 
-        const fullOutput = (response.text ?? '').trim();
-        const groundingMeta = response.candidates?.[0]?.groundingMetadata as
-          | {
-              groundingChunks?: Array<{ web?: { uri?: unknown; title?: unknown } }>;
-            }
-          | undefined;
-
-        const citationsMap = new Map<string, { title: string; url: string }>();
-        const chunks = Array.isArray(groundingMeta?.groundingChunks) ? groundingMeta!.groundingChunks : [];
-        for (const chunk of chunks) {
-          const safeUrl = sanitizeHttpUrl(chunk?.web?.uri);
-          if (safeUrl) {
-            const title =
-              typeof chunk?.web?.title === 'string'
-                ? sanitizeText(chunk.web.title, 200) || safeUrl
-                : safeUrl;
-            citationsMap.set(safeUrl, { title, url: safeUrl });
-          }
+        const { fullOutput, citations, images } = extractInteractionResult(interaction);
+        if (!fullOutput) {
+          throw new Error('Empty grounded search response.');
         }
-
-        const citations = Array.from(citationsMap.values());
 
         res.json({
           mode: 'fast',
@@ -528,7 +589,7 @@ app.post('/api/research', researchLimiter, async (req, res) => {
           timeline: [],
           fullOutput,
           citations,
-          images: [],
+          images,
         });
         return;
       } catch (searchErr) {
@@ -536,14 +597,17 @@ app.post('/api/research', researchLimiter, async (req, res) => {
         if (msg.includes('API_KEY_INVALID') || msg.includes('API key not valid')) {
           throw searchErr;
         }
-        await runStandardGeminiSynthesis();
+        const ok = await runStandardGeminiSynthesis();
+        if (!ok) {
+          res.status(502).json({ error: 'Received an empty response from Gemini. Please try again.' });
+        }
         return;
       }
     }
 
     const steeredPrompt = `${prompt}\n\nFormatting guidelines:\n${RESEARCH_SYSTEM_INSTRUCTION}`;
     try {
-      const interaction = await ai.interactions.create({
+      const interaction = await deepAi.interactions.create({
         input: steeredPrompt,
         agent: 'deep-research-preview-04-2026',
         background: true,
@@ -564,7 +628,10 @@ app.post('/api/research', researchLimiter, async (req, res) => {
       if (msg.includes('API_KEY_INVALID') || msg.includes('API key not valid')) {
         throw deepErr;
       }
-      await runStandardGeminiSynthesis();
+      const ok = await runStandardGeminiSynthesis();
+      if (!ok) {
+        res.status(502).json({ error: 'Received an empty response from Gemini. Please try again.' });
+      }
     }
   } catch (err: unknown) {
     const rawMessage = err instanceof Error ? err.message : String(err);
@@ -623,54 +690,9 @@ app.get('/api/research/:id', async (req, res) => {
   }
 
   try {
-    const ai = createGeminiClient(apiKey);
+    const ai = createGeminiClient(apiKey, 'v1beta');
     const interaction = await ai.interactions.get(interactionId);
-    const steps = Array.isArray((interaction as { steps?: unknown[] }).steps)
-      ? (interaction as { steps: Array<Record<string, unknown>> }).steps
-      : [];
-
-    let fullOutput = '';
-    const citationsMap = new Map<string, { title: string; url: string }>();
-    const images: Array<{ mimeType: string; data: string }> = [];
-
-    for (const step of steps) {
-      const stepType = String(step.type || '');
-
-      if (stepType === 'google_search_result') {
-        const resultItems = Array.isArray(step.result) ? step.result : [];
-        for (const item of resultItems) {
-          if (item && typeof item === 'object') {
-            const rec = item as Record<string, unknown>;
-            const safeUrl = sanitizeHttpUrl(rec.url);
-            const title = typeof rec.title === 'string' ? sanitizeText(rec.title, 200) : safeUrl || '';
-            if (safeUrl) {
-              citationsMap.set(safeUrl, { title, url: safeUrl });
-            }
-          }
-        }
-      } else if (stepType === 'model_output') {
-        const contentArr = Array.isArray(step.content) ? step.content : [];
-        for (const part of contentArr) {
-          if (part && typeof part === 'object') {
-            const p = part as Record<string, unknown>;
-            if (p.type === 'text' && typeof p.text === 'string') {
-              fullOutput += p.text;
-            } else if (
-              p.type === 'image' &&
-              typeof p.data === 'string' &&
-              typeof p.mime_type === 'string' &&
-              SAFE_IMAGE_MIME_RE.test(p.mime_type) &&
-              images.length < 6
-            ) {
-              images.push({
-                mimeType: p.mime_type,
-                data: p.data,
-              });
-            }
-          }
-        }
-      }
-    }
+    const { fullOutput, citations, images } = extractInteractionResult(interaction);
 
     res.json({
       id: interaction.id,
@@ -679,7 +701,7 @@ app.get('/api/research/:id', async (req, res) => {
       error: (interaction as { error?: unknown }).error || null,
       timeline: [],
       fullOutput,
-      citations: Array.from(citationsMap.values()),
+      citations,
       images,
     });
   } catch (err: unknown) {
