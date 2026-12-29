@@ -719,7 +719,7 @@ export default function App() {
       { id: 'discovery', label: 'Discovery', icon: <Compass /> },
       { id: 'validation', label: 'Validation', icon: <ShieldCheck /> },
       { id: 'evaluation', label: 'Evaluation', icon: <Activity /> },
-      { id: 'research', label: 'Deep Research', icon: <Search /> },
+      { id: 'research', label: 'Deep Search', icon: <Search /> },
       { id: 'recent', label: 'Recent', icon: <Clock /> },
     ],
     []
@@ -1790,6 +1790,12 @@ export default function App() {
             targetPdbId={result?.target.pdb_id || '1M17'}
             selectedCandidate={selectedCandidate}
             discoveryResult={result}
+            isRunningDiscovery={isRunning}
+            weights={weights}
+            onRunDiscovery={() => {
+              setSeed((s) => s + 1);
+              executeDiscovery();
+            }}
             restoredEntry={restoredResearch}
             initialQuery={researchDraftQuery}
             initialMode={researchDraftMode}
@@ -2119,9 +2125,9 @@ export default function App() {
           </div>
 
           <div className="p-3 hf-surface-2 border hf-border rounded-lg space-y-1.5">
-            <div className="font-semibold hf-text">2. AI Deep Research Disclosure</div>
+            <div className="font-semibold hf-text">2. Four-Pillar Deep Search Reports</div>
             <p>
-              When you initiate a query on the <strong>Deep Research</strong> tab, your research prompt is transmitted to Google Gemini Deep Research (<code className="font-mono">deep-research-preview-04-2026</code>) via the backend. Generated summaries are AI-synthesized and require verification against cited literature and patent records.
+              The <strong>Deep Search</strong> tab generates all diagrams, charts, tables, and downloadable PDF dossiers locally in your browser from the active discovery run covering target protein binding, synthetic accessibility, ADMET properties, and patent landscape considerations. No external API key is required.
             </p>
           </div>
 
